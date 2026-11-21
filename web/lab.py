@@ -92,14 +92,25 @@ def cmd_nvidia_provider(args: argparse.Namespace) -> int:
 
 
 def cmd_sandbox_create(args: argparse.Namespace) -> int:
-    """Create a sandbox from a policy file and wait until it accepts commands."""
+    """Create a sandbox from a policy file and wait until it accepts commands.
+
+    Run again while the sandbox is still starting, it creates nothing and waits for
+    the one that is there.
+    """
     policy = Path(args.policy)
     if not policy.is_file():
         print(f"Policy file not found: {policy}", file=sys.stderr)
         return 1
 
     # A fixed name is not proof of ownership, so never replace an existing sandbox.
-    if any(row[0] == args.name for row in _sandbox_rows()):
+    # One that is still starting is waited for below: that is what a second run of this
+    # step finds when the first stopped waiting during the image download. One that is
+    # already Ready or in Error is refused, on a second run of this step too. Nothing
+    # here can tell whether it was made from this policy file, so reporting success
+    # could tell a learner that an edited policy is in force when it is not. A lesson's
+    # check passes on a Ready sandbox without this step's help.
+    phase = {row[0]: row[-1] for row in _sandbox_rows()}.get(args.name)
+    if phase in ("Ready", "Error"):
         print(
             f"Sandbox {args.name!r} already exists. Delete it yourself if it is yours:\n"
             f"  openshell sandbox delete {args.name}",
@@ -107,49 +118,70 @@ def cmd_sandbox_create(args: argparse.Namespace) -> int:
         )
         return 1
 
-    provider = args.provider
-
-    # With no trailing command, OpenShell starts a login shell as the sandbox's main
-    # process and keeps it running; --detach returns without attaching to it. A command
-    # that exits, such as `true`, would end the sandbox: when the main process stops,
-    # the sandbox goes to the Error phase.
-    command = ["openshell", "sandbox", "create", "--name", args.name]
-    command += ["--policy", str(policy), "--detach"]
-    if provider:
-        command += ["--provider", provider]
-    print("$ " + " ".join(command), flush=True)
-
-    try:
-        created = subprocess.run(command, stdin=subprocess.DEVNULL, timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        # Only this command stopped waiting. OpenShell may still be pulling the image.
+    listed = phase is not None
+    if listed:
         print(
-            f"Still creating {args.name} after {args.timeout} seconds; the first sandbox on a "
-            "host has an image to download. Run `openshell sandbox list` in a minute: once "
-            f"{args.name} shows Ready, carry on. If it shows Error, remove it with "
-            f"`openshell sandbox delete {args.name}` and run this step again.",
-            file=sys.stderr,
+            f"Sandbox {args.name} already exists in the {phase} phase. Creating nothing; "
+            f"waiting up to {args.timeout} seconds for it to become Ready.",
+            flush=True,
         )
-        return 1
-    if created.returncode != 0:
-        print(f"openshell sandbox create exited with {created.returncode}.", file=sys.stderr)
-        return created.returncode
+    else:
+        # With no trailing command, OpenShell starts a login shell as the sandbox's main
+        # process and keeps it running; --detach returns without attaching to it. A
+        # command that exits, such as `true`, would end the sandbox: when the main
+        # process stops, the sandbox goes to the Error phase.
+        command = ["openshell", "sandbox", "create", "--name", args.name]
+        command += ["--policy", str(policy), "--detach"]
+        if args.provider:
+            command += ["--provider", args.provider]
+        print("$ " + " ".join(command), flush=True)
+
+        try:
+            created = subprocess.run(command, stdin=subprocess.DEVNULL, timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            # Only this command stopped waiting. OpenShell may still be pulling the image,
+            # so keep watching for the sandbox below.
+            print(
+                f"Still creating {args.name} after {args.timeout} seconds; the first sandbox "
+                f"on a host has an image to download. Waiting up to {args.timeout} more "
+                "seconds for it to become Ready.",
+                flush=True,
+            )
+        else:
+            if created.returncode != 0:
+                print(
+                    f"openshell sandbox create exited with {created.returncode}.", file=sys.stderr
+                )
+                return created.returncode
 
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
-        phases = {row[0]: row[-1] for row in _sandbox_rows()}
-        if phases.get(args.name) == "Ready" and _sandbox_accepts_commands(args.name):
+        phase = {row[0]: row[-1] for row in _sandbox_rows()}.get(args.name)
+        if phase == "Ready" and _sandbox_accepts_commands(args.name):
             print(f"Sandbox {args.name} is Ready and accepts commands.")
             return 0
-        if phases.get(args.name) == "Error":
+        if phase == "Error":
             print(
                 f"Sandbox {args.name} went to the Error phase. Read `openshell logs {args.name}`, "
                 f"then remove it with `openshell sandbox delete {args.name}` before retrying.",
                 file=sys.stderr,
             )
             return 1
+        if phase is None and listed:
+            # It was listed and now is not, so there is nothing left to wait for.
+            print(
+                f"Sandbox {args.name} is no longer listed: it was deleted while this step "
+                "waited. Run this step again to create it.",
+                file=sys.stderr,
+            )
+            return 1
+        listed = listed or phase is not None
         time.sleep(2)
-    print(f"Sandbox {args.name} did not become Ready within {args.timeout}s.", file=sys.stderr)
+    print(
+        f"Sandbox {args.name} did not become Ready within {args.timeout}s. Run this step "
+        "again: it waits for a sandbox that is still starting.",
+        file=sys.stderr,
+    )
     return 1
 
 

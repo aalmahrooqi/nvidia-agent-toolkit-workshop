@@ -159,7 +159,7 @@ openshell sandbox list
 task: "A second sandbox named `cli-demo` exists and is Ready."
 command: |
   openshell sandbox list | awk -v name="cli-demo" 'NR > 1 && $1 == name' | grep -q Ready
-hint: "Run the `claw sandbox-create` step above and wait for it to report Ready."
+hint: "Sandbox creation can take a few minutes the first time, while the image downloads. Press Check again: the sandbox may have become Ready by itself. If it has not, run the `claw sandbox-create` step above again: it waits for a sandbox that is still starting. If the step reports the Error phase, run `openshell sandbox delete cli-demo` in a cell, then run the step again."
 success: "You created a sandbox from a policy file."
 ```
 

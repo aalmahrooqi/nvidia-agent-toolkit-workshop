@@ -437,30 +437,6 @@ def test_a_setup_pid_file_is_believed_when_ps_cannot_say(tmp_path, monkeypatch):
     assert pid_file.exists()
 
 
-def test_sandbox_create_says_what_to_do_when_the_first_image_pull_outlasts_it(
-    tmp_path, monkeypatch, capsys
-):
-    stub = tmp_path / "openshell"
-    stub.write_text(OPENSHELL_STUB, encoding="utf-8")
-    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("STUB_SANDBOXES", "agent:Ready")
-    policy = tmp_path / "p.yaml"
-    policy.write_text("version: 1\n", encoding="utf-8")
-    real_run = subprocess.run
-
-    def slow_create(command, **kwargs):
-        if command[:3] == ["openshell", "sandbox", "create"]:
-            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-        return real_run(command, **kwargs)
-
-    monkeypatch.setattr(lab.subprocess, "run", slow_create)
-
-    assert lab.main(["sandbox-create", "new-lab", "--policy", str(policy)]) == 1
-    said = capsys.readouterr().err
-    assert "Still creating new-lab" in said and "openshell sandbox delete new-lab" in said
-
-
 # ---- claw -------------------------------------------------------------------
 
 FS_SOLUTION = {
@@ -583,6 +559,149 @@ def test_sandbox_create_reports_a_sandbox_that_ends_in_error(
 
     assert lab.main(["sandbox-create", "new-lab", "--policy", str(policy), "--timeout", "20"]) == 1
     assert "went to the Error phase" in capfd.readouterr().err
+
+
+# A stand-in openshell whose new-lab sandbox changes phase. Each `sandbox list` shows the
+# next line of $STUB_DIR/phases, then keeps showing the last one; "absent" leaves new-lab
+# out of the list. `create` and `delete` are only recorded.
+PHASED_OPENSHELL_STUB = r"""#!/usr/bin/env bash
+case "$1 $2" in
+  "sandbox create" | "sandbox delete") echo "$2" >> "$STUB_DIR/calls" ;;
+  "sandbox list")
+    lists=$(($(cat "$STUB_DIR/lists" 2>/dev/null || echo 0) + 1))
+    echo "$lists" > "$STUB_DIR/lists"
+    phase=$(sed -n "${lists}p" "$STUB_DIR/phases")
+    [ -n "$phase" ] || phase=$(tail -n 1 "$STUB_DIR/phases")
+    echo "NAME NAMESPACE CREATED PHASE"
+    echo "agent default 1m Ready"
+    [ "$phase" = absent ] || echo "new-lab default 1s $phase" ;;
+  "sandbox exec") echo ok ;;
+esac
+exit 0
+"""
+
+
+class _Clock:
+    """Stands in for the time module in web.lab: a sleep moves the clock and nothing waits."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class _SlowHost:
+    """A host where `openshell sandbox create` outlasts the time it is given."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+
+    def create(self, *phases: str) -> int:
+        """Run `claw sandbox-create new-lab` while new-lab shows these phases in turn."""
+        (self.folder / "phases").write_text("\n".join(phases) + "\n", encoding="utf-8")
+        policy = self.folder / "p.yaml"
+        policy.write_text("version: 1\n", encoding="utf-8")
+        return lab.main(["sandbox-create", "new-lab", "--policy", str(policy), "--timeout", "20"])
+
+    @property
+    def changes(self) -> list[str]:
+        """The `sandbox create` and `sandbox delete` calls openshell received."""
+        calls = self.folder / "calls"
+        return calls.read_text(encoding="utf-8").split() if calls.exists() else []
+
+    @property
+    def listings(self) -> int:
+        return int((self.folder / "lists").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def slow_host(tmp_path, monkeypatch):
+    stub = tmp_path / "openshell"
+    stub.write_text(PHASED_OPENSHELL_STUB, encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUB_DIR", str(tmp_path))
+    clock = _Clock()
+    monkeypatch.setattr(lab, "time", clock)
+    real_run = subprocess.run
+
+    def create_outlasts_its_timeout(command, **kwargs):
+        if command[:3] != ["openshell", "sandbox", "create"]:
+            return real_run(command, **kwargs)
+        real_run(command, **kwargs)  # the stand-in records the call
+        clock.now += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(lab.subprocess, "run", create_outlasts_its_timeout)
+    return _SlowHost(tmp_path)
+
+
+def test_sandbox_create_keeps_waiting_when_the_first_image_pull_outlasts_the_create_command(
+    slow_host, capsys
+):
+    assert slow_host.create("absent", "Provisioning", "Provisioning", "Ready") == 0
+
+    said = capsys.readouterr().out
+    assert "Still creating new-lab after 20 seconds" in said and "image to download" in said
+    assert "Sandbox new-lab is Ready and accepts commands." in said
+    assert slow_host.changes == ["create"]
+
+
+def test_sandbox_create_reports_error_after_the_create_command_timed_out(slow_host, capsys):
+    assert slow_host.create("absent", "Provisioning", "Error") == 1
+
+    said = capsys.readouterr().err
+    assert "went to the Error phase" in said and "openshell sandbox delete new-lab" in said
+    # It says how to delete the sandbox. It does not delete it.
+    assert slow_host.changes == ["create"]
+
+
+def test_sandbox_create_gives_the_wait_its_own_time_and_says_to_run_the_step_again(
+    slow_host, capsys
+):
+    assert slow_host.create("absent", "Provisioning") == 1
+
+    said = capsys.readouterr().err
+    assert "did not become Ready within 20s" in said and "Run this step again" in said
+    # The create command used up its 20 seconds. The wait after it gets 20 of its own:
+    # one look for the name before creating, then one every two seconds.
+    assert slow_host.listings == 11
+
+
+def test_sandbox_create_run_again_waits_for_a_sandbox_that_is_still_starting(slow_host, capsys):
+    assert slow_host.create("Provisioning", "Provisioning", "Ready") == 0
+
+    said = capsys.readouterr().out
+    assert "already exists in the Provisioning phase" in said
+    assert "Sandbox new-lab is Ready and accepts commands." in said
+    assert slow_host.changes == []  # nothing created, nothing replaced
+
+
+@pytest.mark.parametrize("phase", ["Ready", "Error"])
+def test_sandbox_create_run_again_refuses_a_sandbox_that_is_ready_or_in_error(
+    slow_host, capsys, phase
+):
+    """It cannot tell that the sandbox came from this policy file, so it does not say so."""
+    assert slow_host.create(phase) == 1
+
+    said = capsys.readouterr()
+    assert "Sandbox 'new-lab' already exists. Delete it yourself if it is yours" in said.err
+    assert "openshell sandbox delete new-lab" in said.err
+    assert "Ready and accepts commands" not in said.out
+    assert slow_host.changes == []
+    assert slow_host.listings == 1  # refused at once, without waiting
+
+
+def test_sandbox_create_stops_waiting_for_a_sandbox_that_is_deleted_meanwhile(slow_host, capsys):
+    assert slow_host.create("Deleting", "Deleting", "absent") == 1
+
+    assert "no longer listed" in capsys.readouterr().err
+    assert slow_host.changes == []
+    assert slow_host.listings == 3
 
 
 def test_policy_add_rejects_a_file_without_entries(tmp_path, capsys):
