@@ -66,7 +66,7 @@ That last-but-one row is the idea the whole course builds on. You will prove it 
 
 ## 3. Confirm it worked
 
-When the output ends with `Setup complete.`, check the result:
+When the output shows `Setup complete.`, check the result:
 
 ```bash
 openshell sandbox list
@@ -102,9 +102,10 @@ success: "The environment is ready. Every lab in the course runs against this sa
   you do not need.
 - **"The NemoClaw installer refuses to put its command in a directory ...":** the message
   names the directory and the two ways out.
-- **An attempt stopped partway or failed:** run the setup cell again. While no sandbox exists
-  yet, setup starts that attempt over by itself. If the sandbox was already created, the
-  output names the command that resumes the attempt; run it in the setup cell with
+- **An attempt stopped partway or failed:** run the setup cell again. It first shows how the
+  last attempt ended. While no sandbox exists yet, setup then starts that attempt over by
+  itself. If the sandbox was already created, the cell stops there and ends with an error
+  instead of `Already set up`, and the output names the command that resumes the attempt; run it in the setup cell with
   `NEMOCLAW_NON_INTERACTIVE=1` in front, then change the cell to `claw setup --force` and run
   it. With the sandbox present, that skips the install and only verifies it again.
 - **You want to see the full log:** it is at `~/claw-setup.log`. It never contains your key.

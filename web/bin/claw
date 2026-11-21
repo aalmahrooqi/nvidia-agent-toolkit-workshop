@@ -6,4 +6,5 @@
 set -euo pipefail
 course_dir="${CLAW_COURSE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 python="${CLAW_PYTHON:-${course_dir}/.venv/bin/python}"
-PYTHONPATH="${course_dir}${PYTHONPATH:+:${PYTHONPATH}}" exec "${python}" -m web.lab "$@"
+# -u: a cell shows each line as it is printed, and nothing is lost if the cell is stopped.
+PYTHONPATH="${course_dir}${PYTHONPATH:+:${PYTHONPATH}}" exec "${python}" -u -m web.lab "$@"

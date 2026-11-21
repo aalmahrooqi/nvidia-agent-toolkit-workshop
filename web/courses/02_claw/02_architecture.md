@@ -71,7 +71,7 @@ NemoClaw's default topology does **not** embed Kubernetes. Native Kubernetes/Ope
 | Boundary | Mechanism | Stops | Evidence surface |
 |---|---|---|---|
 | Container | Docker namespaces, cgroups, capabilities | Host/process isolation failures | `docker inspect`, `nemoclaw <name> status` |
-| Filesystem | OpenShell `filesystem_policy` + Landlock | Reads/writes outside approved paths | `nemoclaw <name> policy get`, deny logs |
+| Filesystem | OpenShell `filesystem_policy` + Landlock | Reads/writes outside approved paths | `nemoclaw <name> policy get`, the command's own `Permission denied` |
 | Process | OpenShell process policy + Seccomp/runtime controls | Disallowed users, groups, syscalls, or privilege assumptions | sandbox command result, gateway logs |
 | Network | Binary-scoped `network_policies` | Unapproved host, port, protocol, method, or path | policy view and OpenShell logs |
 | Credentials and inference | Host-side credential custody + attached providers, or `inference.local` routing | Provider keys appearing in the agent filesystem or prompt | provider state, route state, sanitized logs |
@@ -164,7 +164,7 @@ Explain the stack without using product slogans:
 3. Why not upgrade one managed component to its standalone latest release?
    - **Expected:** it breaks the tested compatibility unit and can desynchronize image, CLI, gateway, and registry state.
 4. A sandbox can read `/sandbox/work` but not `/etc/shadow`. Which controls explain that result?
-   - **Expected:** the container boundary plus OpenShell filesystem policy/Landlock.
+   - **Expected:** two controls, not one. The filesystem policy allows `/sandbox/work`. `/etc` is readable under that policy too, so what stops `/etc/shadow` is the non-root `sandbox` user set by the process policy, together with ordinary file permissions.
 5. The agent reaches `api.github.com` with curl but another binary is denied. Why?
    - **Expected:** network rules bind approved endpoints to approved binaries.
 6. Inference succeeds, but printing `NVIDIA_INFERENCE_API_KEY` inside the sandbox shows only a placeholder. Where is the key?

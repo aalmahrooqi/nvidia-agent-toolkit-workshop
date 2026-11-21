@@ -379,6 +379,21 @@ def _follow_setup(log: Path, pid: int, process: "subprocess.Popen | None" = None
     return 0 if SETUP_DONE_MARKER in log.read_text(encoding="utf-8", errors="replace") else 1
 
 
+def _unfinished_setup_tail(log: Path, lines: int) -> str | None:
+    """The last lines of the log of a setup run that did not finish, or None.
+
+    None means there is nothing to report: no log, or a log that reached the end.
+    A launch-time install runs setup.sh directly and writes no log here.
+    """
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if SETUP_DONE_MARKER in text:
+        return None
+    return "\n".join(text.splitlines()[-lines:]) or "(the log is empty)"
+
+
 def course_is_set_up() -> bool:
     """True when the course sandbox already exists on this host."""
     if not shutil.which("openshell"):
@@ -405,6 +420,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
         return _follow_setup(log, running)
 
     if not args.force and course_is_set_up():
+        # setup.sh can fail after the sandbox exists, at the version check or at first
+        # inference. The sandbox being listed does not mean that run succeeded.
+        unfinished = _unfinished_setup_tail(log, lines=25)
+        if unfinished is not None:
+            print("The course sandbox exists, but the last `claw setup` run did not finish.")
+            print(f"It ended like this:\n\n{unfinished}\n")
+            print("Change this cell to `claw setup --force` to run setup again.")
+            return 1
         print("Already set up: the course sandbox exists. Run `claw setup --force` to redo it.")
         return 0
 
@@ -421,6 +444,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if not API_KEY_RE.fullmatch(key):
         print("That is not an nvapi- key. Nothing was started; save the key again and re-run.")
         return 1
+
+    # A new run starts the log again, so show how the last one ended before it is gone.
+    unfinished = _unfinished_setup_tail(log, lines=30)
+    if unfinished is not None:
+        print(f"The previous setup run did not finish. It ended like this:\n\n{unfinished}\n")
+        print("Starting setup again.\n", flush=True)
 
     # The key goes only into the environment of this one setup.sh run. It is not
     # written to disk or passed on a command line.

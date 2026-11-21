@@ -944,6 +944,8 @@ def test_create_agent_preserves_mismatched_existing_profile_and_explains_repair(
     assert ok is False
     assert "existing state preserved" in detail
     assert "update_existing=True" in detail
+    # web/lab_agents.py removes exactly this suffix before printing to a cell.
+    assert detail.endswith(f". {platform_mod.PARTIAL_AGENT_ADVICE}")
     assert mutation_commands == []
 
 

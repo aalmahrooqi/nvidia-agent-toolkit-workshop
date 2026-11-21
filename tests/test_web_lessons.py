@@ -50,6 +50,7 @@ case "$1 $2" in
       # A host the lab policy does not list: curl fails at the proxy.
       *api.openai.com*) [ "${STUB_OPENAI_REACHABLE:-0}" = 1 ] || exit 56 ;;
       *integrate.api.nvidia.com/v1/models*) printf '%s' "${STUB_MODELS_STATUS:-200}" ;;
+      *httpbin.org*) printf '%s' "${STUB_HTTPBIN_STATUS-200}" ;;
       *KEY=*) echo "KEY=${STUB_SANDBOX_KEY-openshell:resolve:env:v1_NVIDIA_INFERENCE_API_KEY}" ;;
       *) echo "${STUB_WHOAMI:-sandbox}" ;;
     esac ;;
@@ -185,6 +186,19 @@ def test_policy_lesson_sandbox_checks(stub_env):
     assert not stub_env(lab_gone, STUB_FAIL="1")
     assert stub_env(root_gone, STUB_SANDBOXES="agent:Ready")
     assert not stub_env(root_gone, STUB_SANDBOXES="agent:Ready root-rejected:Ready")
+
+
+def test_policy_lesson_httpbin_check_grades_the_proxy_and_not_the_service(stub_env):
+    check = next(c for c in LESSONS["sandbox-policies"].checks if "httpbin.org" in c.task)
+
+    # Any answer from the service itself means the new rule let the request out.
+    assert stub_env(check)
+    assert stub_env(check, STUB_HTTPBIN_STATUS="503")
+    # 403: the proxy refused the request. 000: no answer arrived, because the proxy
+    # refused the connection or the service did not respond.
+    assert not stub_env(check, STUB_HTTPBIN_STATUS="000")
+    assert not stub_env(check, STUB_HTTPBIN_STATUS="403")
+    assert not stub_env(check, STUB_HTTPBIN_STATUS="")
 
 
 UNANSWERED = [
@@ -724,6 +738,19 @@ def test_claw_launcher_runs_from_any_directory(tmp_path):
     assert "sandbox-create" in result.stdout
 
 
+def test_claw_launcher_runs_python_unbuffered(tmp_path):
+    """A cell shows each line as it is printed, and a stopped cell loses none of them."""
+    result = subprocess.run(
+        [str(REPO_ROOT / "web" / "bin" / "claw"), "sandbox-create"],
+        cwd=tmp_path,
+        env={**os.environ, "CLAW_PYTHON": "/bin/echo", "CLAW_COURSE_DIR": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.stdout.split() == ["-u", "-m", "web.lab", "sandbox-create"]
+
+
 # ---- claw setup -------------------------------------------------------------
 
 FAKE_KEY = "nvapi-" + "T3stOnlyKeyValue0123456789"
@@ -806,6 +833,45 @@ def test_setup_reports_a_failed_run(setup_env, monkeypatch, capsys):
 
     assert lab.main(["setup"]) == 7
     assert "boom" in capsys.readouterr().out
+
+
+def test_setup_shows_how_a_failed_run_ended_before_it_starts_over(setup_env, monkeypatch, capsys):
+    log = setup_env / "claw-setup.log"
+    log.write_text("[3/8] Configuring inference provider\nboom\n", encoding="utf-8")
+    monkeypatch.setattr(lab.getpass, "getpass", lambda prompt: FAKE_KEY)
+
+    assert lab.main(["setup"]) == 0
+
+    output = capsys.readouterr().out
+    assert "The previous setup run did not finish" in output
+    # The new run replaces the log, so the old ending is printed first.
+    assert output.index("boom") < output.index("Setup started.") < output.index("Setup complete.")
+    assert "boom" not in log.read_text(encoding="utf-8")
+
+
+def test_setup_does_not_call_a_failed_run_set_up_because_the_sandbox_exists(
+    setup_env, monkeypatch, capsys
+):
+    log = setup_env / "claw-setup.log"
+    log.write_text("Proving first inference\nFirst inference failed\n", encoding="utf-8")
+    monkeypatch.setattr(lab, "course_is_set_up", lambda: True)
+    monkeypatch.setattr(lab.getpass, "getpass", lambda prompt: pytest.fail("asked for a key"))
+    monkeypatch.setattr(lab.subprocess, "Popen", lambda *a, **k: pytest.fail("setup.sh started"))
+
+    assert lab.main(["setup"]) == 1
+
+    output = capsys.readouterr().out
+    assert "Already set up" not in output
+    assert "the last `claw setup` run did not finish" in output
+    assert "First inference failed" in output
+    assert "claw setup --force" in output
+    # Looking does not change the log.
+    assert "First inference failed" in log.read_text(encoding="utf-8")
+
+    # Once a run has reached the end, the same cell says so again.
+    log.write_text("Proving first inference\nSetup complete.\nTo chat ...\n", encoding="utf-8")
+    assert lab.main(["setup"]) == 0
+    assert "Already set up" in capsys.readouterr().out
 
 
 def test_setup_in_a_cell_asks_for_the_key_to_be_saved_first(setup_env, monkeypatch, capsys):

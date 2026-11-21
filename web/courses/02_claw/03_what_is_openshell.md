@@ -9,11 +9,11 @@ minutes: 30
 By the end of this lesson, you will be able to:
 
 - Explain what [OpenShell](https://docs.nvidia.com/openshell/v0.0.116/about/overview) is and where it fits in the NemoClaw stack
-- Use every core `openshell` CLI command
+- Use the core `openshell` commands for sandboxes, logs, policy, and providers
 - Create, inspect, execute commands in, and delete [sandboxes](https://docs.nvidia.com/openshell/v0.0.116/sandboxes/manage-sandboxes)
 - Read sandbox [logs](https://docs.nvidia.com/openshell/v0.0.116/observability/accessing-logs) and understand the log format
-- View and apply sandbox [policies](https://docs.nvidia.com/openshell/v0.0.116/reference/policy-schema)
-- List and manage [inference providers](https://docs.nvidia.com/openshell/v0.0.116/sandboxes/manage-providers)
+- View sandbox [policies](https://docs.nvidia.com/openshell/v0.0.116/reference/policy-schema) and name their four sections
+- List [inference providers](https://docs.nvidia.com/openshell/v0.0.116/sandboxes/manage-providers)
 
 ## Before you start
 
@@ -38,7 +38,7 @@ When you run an AI agent inside an OpenShell sandbox:
 - The agent **cannot access files** outside its allowed paths
 - The agent **cannot reach network endpoints** unless the policy explicitly allows them
 - The agent **runs as a non-root user** with restricted system calls
-- Every denied action is **logged** so you can audit what happened
+- Every denied network request is **logged** so you can audit what happened
 
 The stack map in [the first lesson](/learn/agent-harness) shows where OpenShell fits among
 the three products. OpenShell is the **dashed line** on that map: the boundary the harness
@@ -178,8 +178,8 @@ openshell sandbox upload --help
 ```
 
 The `upload` command copies files from your host into a sandbox — this is how skills
-(SKILL.md files) and configuration get deployed. You'll use it in the last two lessons when
-building real integrations.
+(SKILL.md files) and configuration get deployed. The course helper uses it for you in the
+last two lessons, when you build real integrations.
 
 ### Delete a Sandbox
 
@@ -187,7 +187,7 @@ building real integrations.
 openshell sandbox delete cli-demo
 ```
 
-Check the inventory again after deleting the temporary sandbox. **Expected result:** `cli-demo` is absent while the course sandbox remains available. This matters because every lab should leave shared runtime state clean for the next learner.
+Check the inventory again after deleting the temporary sandbox. **Expected result:** `cli-demo` is absent while the course sandbox remains available.
 
 ```bash
 openshell sandbox list
@@ -209,9 +209,8 @@ success: "Cleanup removed only the sandbox you created."
 ## 4. Observability: Logs
 
 Sandbox logs are your primary debugging tool. Every network decision, SSH connection,
-and policy evaluation is logged. When something goes wrong in production — an agent
-can't reach an endpoint, a file write is denied — the logs tell you what happened
-and why. See [Accessing Logs](https://docs.nvidia.com/openshell/v0.0.116/observability/accessing-logs)
+and policy evaluation is logged. When an agent can't reach an endpoint in production,
+the logs tell you what happened and why. See [Accessing Logs](https://docs.nvidia.com/openshell/v0.0.116/observability/accessing-logs)
 for advanced filtering and streaming options.
 
 ```bash
@@ -388,7 +387,7 @@ The local training environment uses the same OpenShell binaries, policies, and C
 | `openshell status` | Gateway health |
 | `openshell ssh-proxy` | SSH directly into a sandbox (used by `ProxyCommand` in SSH config) |
 | `openshell term` | Open the TUI for real-time network monitoring (interactive) |
-| `openshell doctor` | Diagnose gateway issues |
+| `openshell doctor check` | Check the Docker runtime the gateway needs |
 | `openshell policy update N --add-endpoint ...` | Add a targeted runtime policy rule |
 
 ---

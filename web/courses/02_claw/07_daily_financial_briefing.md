@@ -10,7 +10,7 @@ By the end of this lesson, you will be able to:
 
 - Review a canonical multi-API [SKILL.md](https://docs.openclaw.ai/tools/creating-skills) that composes five services
 - Apply a canonical financial-analyst [SOUL.md](https://docs.openclaw.ai/concepts/soul) to one verified agent
-- Add and validate least-privilege network entries for multiple public APIs
+- Add and validate read-only, one-host network entries for multiple public APIs
 - Separate live source evidence, persona framing, and scheduled-delivery configuration
 
 ## Before you start
@@ -71,13 +71,11 @@ behavior.
 
 `claw agent-create` works as it did for NASA Explorer. An existing `financial-analyst`
 agent is only verified against the checked-in identity (Market Brief, 📊), workspace, and
-SOUL.md, and is never updated if it differs. A missing agent is created only after the
+SOUL.md, and is never updated if it differs, unless you add `--repair`. A missing agent is created only after the
 target-scoped opt-in; without it the command prints the plan and stops in safe mode.
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-create "$CLAW_SANDBOX" financial-analyst
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-create "$CLAW_SANDBOX" financial-analyst
 ```
 
 **Expected result:** the agent is created and verified, or reported as already matching.
@@ -87,7 +85,7 @@ skill deployment will skip.
 ```check
 task: The `financial-analyst` agent exists and its identity, workspace, and SOUL.md match the checked-in persona.
 command: claw agent-verify "$CLAW_SANDBOX" financial-analyst
-hint: Run the three-line block above. `claw agent-verify "$CLAW_SANDBOX" financial-analyst` names any mismatch.
+hint: "Run the authorized cell above. `claw agent-verify \"$CLAW_SANDBOX\" financial-analyst` names any mismatch. If this lesson created the agent and the run was cut short, run that cell again with `--repair` added at the end."
 success: The canonical persona matches the exact agent profile.
 ```
 
@@ -112,7 +110,9 @@ cat "$CLAW_COURSE_DIR/tracks/04-integrations/skills/daily-briefing/SKILL.md"
 OpenShell [sandboxes](https://docs.nvidia.com/openshell/v0.0.116/sandboxes/manage-sandboxes) deny all outbound network traffic by default, so each API
 the agent calls needs an explicit [network policy](https://docs.nvidia.com/openshell/v0.0.116/reference/policy-schema) entry, and the course adds one per API.
 `access: read-only`, which the NASA APOD entry did not use, limits the agent to `GET`,
-`HEAD`, and `OPTIONS` requests.
+`HEAD`, and `OPTIONS` requests. That is coarser than the NASA entry: any path on the host
+can be read. To narrow an entry, list the paths the skill calls under `rules`, as the NASA
+APOD entry does.
 
 All five entries have this shape. The other four are `frankfurter`, `hackernews`,
 `open_meteo`, and `nager_date`, each with its own host from the table above:
@@ -142,15 +142,13 @@ course entries. If any existing entry is not the intended single endpoint with t
 executable set, nothing is changed and the live probes wait for an operator's review.
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-policy-add "$CLAW_SANDBOX" financial-analyst
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-policy-add "$CLAW_SANDBOX" financial-analyst
 ```
 
 ```check
 task: The live base policy holds all five briefing entries in the course shape, added by you or preserved.
 command: claw agent-policy-status "$CLAW_SANDBOX" financial-analyst
-hint: Run the three-line block above. An entry reported as present but different is never replaced by the lesson.
+hint: Run the authorized cell above. An entry reported as present but different is never replaced by the lesson.
 success: Every required API rule matches before any live probe.
 ```
 
@@ -218,9 +216,7 @@ success: Five live sources, each validated before the agent ever sees them.
 `claw agent-skill-deploy` installs the skill the way [NASA APOD](/learn/nasa-apod) section 4 described, this time with `--agent financial-analyst`. It deploys only to a verified agent and only after target-scoped authorization:
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-skill-deploy "$CLAW_SANDBOX" financial-analyst
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-skill-deploy "$CLAW_SANDBOX" financial-analyst
 ```
 
 **Expected result:** as for NASA APOD, the command ends with `SKILL_SCOPE_READY`. The skill
@@ -232,7 +228,7 @@ If the deploy step reports an unknown agent id, run `nemoclaw "$CLAW_SANDBOX" ga
 ```check
 task: The canonical `daily-briefing` skill is installed in the `financial-analyst` agent's workspace and visible to its model.
 command: claw agent-skill-status "$CLAW_SANDBOX" financial-analyst
-hint: Run the three-line deploy block above. If it printed `SAFE SKIP`, read the line before it for the reason.
+hint: Run the authorized deploy cell above. If it printed `SAFE SKIP`, read the line before it for the reason. If this lesson installed the skill and the run was cut short, run that cell again with `--repair` added at the end.
 success: The daily-briefing skill is scoped to the financial-analyst workspace.
 ```
 
@@ -351,7 +347,7 @@ version-controllable.
 - Inspected canonical financial-analyst SOUL and daily-briefing skill sources without rewriting them
 - Verified the exact agent profile before treating it as ready
 - Used total JSON-shape validation for five public data sources
-- Used the pinned exact-agent cron and session-lifecycle command surfaces
+- Listed the agent's scheduled jobs and read how a job and a session reset are requested
 
 ## Next Steps
 

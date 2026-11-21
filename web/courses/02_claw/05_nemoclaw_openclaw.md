@@ -67,15 +67,15 @@ The host may have a CLI installed for convenience, but the course agent runs ins
 OpenShell sandbox. `openshell sandbox exec` runs a command in there:
 
 ```bash
-openshell sandbox exec -n "$CLAW_SANDBOX" -- sh -lc 'command -v openclaw; openclaw --version; openclaw gateway health || true'
+openshell sandbox exec -n "$CLAW_SANDBOX" -- sh -c 'command -v openclaw; openclaw --version; openclaw gateway health || true'
 ```
 
 You should see `/usr/local/bin/openclaw`, a version, and either a healthy gateway or an
 actionable pairing message.
 
 ```check
-task: The `openclaw` binary is found inside the sandbox, not just on the host.
-command: openshell sandbox exec -n "$CLAW_SANDBOX" -- sh -lc 'command -v openclaw' | grep -q openclaw
+task: The `openclaw` command is found inside the sandbox, not just on the host.
+command: openshell sandbox exec -n "$CLAW_SANDBOX" -- sh -c 'command -v openclaw' | grep -q '/openclaw$'
 hint: Run the command above and read the first line of its output.
 success: OpenClaw is installed inside the sandbox.
 ```

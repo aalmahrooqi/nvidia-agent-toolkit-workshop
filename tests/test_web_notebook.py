@@ -87,6 +87,10 @@ def test_every_cell_has_a_footer_for_its_run_status():
     assert html.count('class="cell-foot" hidden') == html.count('data-kind="python"') == 2
     script = (REPO_ROOT / "web" / "static" / "app.js").read_text(encoding="utf-8")
     assert "· no output" in script, "a cell with no output should still say that it ran"
+    # The running count is kept out of the status, which screen readers announce on change.
+    assert html.count('role="status"></span><span class="cell-elapsed"></span>') == 2
+    assert 'querySelector(".cell-elapsed")' in script
+    assert "Running… ${" not in script
 
 
 def test_key_block_renders_a_password_field_and_never_a_value():

@@ -183,7 +183,8 @@ def _cell(body: str, kind: str) -> str:
         f'autocapitalize="off" autocomplete="off" aria-label="Code cell">{body}</textarea>'
         '<pre class="cell-output" hidden></pre>'
         # Shown after every run, so a cell that prints nothing still visibly ran.
-        '<div class="cell-foot" hidden><span class="cell-status" role="status"></span></div>'
+        '<div class="cell-foot" hidden><span class="cell-status" role="status"></span>'
+        '<span class="cell-elapsed"></span></div>'
         "</div>\n"
     )
 

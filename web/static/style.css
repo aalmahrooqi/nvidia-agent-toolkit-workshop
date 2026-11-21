@@ -327,7 +327,7 @@ details.solution .codeblock { margin-top: 8px; }
   border-top: 1px solid var(--code-line);
   background: var(--code-head);
 }
-.cell-status {
+.cell-status, .cell-elapsed {
   color: var(--code-dim);
   font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }

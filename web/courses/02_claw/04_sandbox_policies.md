@@ -149,11 +149,11 @@ every writable path is an attack surface. See
 [Security Best Practices](https://docs.nvidia.com/openshell/v0.0.116/security/best-practices)
 for guidance on minimizing writable paths.
 
-- **`/tmp`** — Temporary working files (cleared on sandbox restart)
+- **`/tmp`** — Temporary working files
 - **`/dev/null`** — Standard null-device sink; it does not retain data
 
 The baseline grants no generic writable runtime-state directory. If a workload
-needs durable state, review and add only the specific existing path it owns.
+needs durable state, review and add only the specific path it owns.
 
 ### Landlock Configuration
 
@@ -321,7 +321,7 @@ Try to create a sandbox with `root` as its runtime user and treat rejection as s
 openshell sandbox create --name root-rejected --policy root-rejected.policy.yaml --no-tty -- sh -lc 'id -un'
 ```
 
-Verify that rejection left no sandbox to clean up. **Expected result:** the read-only inventory does not contain `root-rejected`. This matters because a failed create is not owned by this lesson, so an automatic delete could remove someone else's sandbox after a name collision.
+Verify that rejection left no sandbox to clean up. **Expected result:** the read-only inventory does not contain `root-rejected`.
 
 ```bash
 openshell sandbox list
@@ -408,10 +408,10 @@ openshell sandbox exec -n "$CLAW_SANDBOX" -- sh -lc 'command -v curl; readlink -
 We'll use these exact paths in all `binaries` entries below. If your sandbox shows different
 paths, substitute those.
 
-#### Verify the `openclaw` path
+#### Find the program that runs OpenClaw
 
-The policy also needs the correct path for the OpenClaw binary if OpenClaw itself
-will make outbound requests.
+If OpenClaw itself will make outbound requests, the policy needs the path of the program
+that makes them. That is not the path of the `openclaw` command:
 
 ```bash
 openshell sandbox exec -n "$CLAW_SANDBOX" -- which openclaw
@@ -421,6 +421,21 @@ openshell sandbox exec -n "$CLAW_SANDBOX" -- which openclaw
 
 ```text
 /usr/local/bin/openclaw
+```
+
+`openclaw` is a short launcher script that starts Node.js. OpenShell identifies a caller by
+the executable the kernel reports for the connecting process, or for one of the processes
+that started it. The name of a script does not count, because a program can claim any name.
+So OpenClaw's requests come from `node`, and `node` is the path a rule has to list:
+
+```bash
+openshell sandbox exec -n "$CLAW_SANDBOX" -- which node
+```
+
+**Expected output:**
+
+```text
+/usr/local/bin/node
 ```
 
 ### Building Your First Network Policy Entry
@@ -485,11 +500,18 @@ access presets — you can allow `POST` to `/v1/chat/completions` while blocking
 
 ```yaml
     binaries:
-      - { path: /usr/local/bin/openclaw }
+      - { path: /usr/local/bin/node }
 ```
 
-Only the `openclaw` binary can connect to this endpoint. Any other process in the
-sandbox that tries to reach `integrate.api.nvidia.com` is blocked by the proxy.
+Only `node`, which is what runs OpenClaw, and the programs it starts can connect to this
+endpoint. Any other process in the sandbox that tries to reach `integrate.api.nvidia.com`
+is blocked by the proxy.
+
+When you read the managed sandbox's policy in the next lesson, its `nvidia` entry lists
+`/usr/local/bin/openclaw`. NemoClaw's documentation calls that entry a baseline
+compatibility rule. It names the launcher, so by the reasoning above it is not what lets
+OpenClaw through: the managed sandbox reaches its model through the provider NemoClaw
+attached to it, which carries its own rule.
 
 ### Access Presets vs. L7 Rules
 
@@ -529,7 +551,7 @@ Here's a restrictive sentry.io policy:
         enforcement: enforce
         access: read-only
     binaries:
-      - { path: /usr/local/bin/openclaw }
+      - { path: /usr/local/bin/node }
 ```
 
 The `read-only` preset allows only GET, HEAD, OPTIONS — blocking the POST requests that
@@ -549,7 +571,7 @@ You now have every section a policy needs. The next command writes them to one f
 Two details matter:
 
 - **Static domains are fixed at creation.** `filesystem_policy`, `landlock`, and `process` cannot change on a running sandbox, so you prove them against a sandbox *created* with this policy rather than against the managed `agent` sandbox.
-- **`curl` may reach the NVIDIA endpoint.** The lab policy lists `/usr/bin/curl` next to `openclaw` so you can probe the endpoint by hand in Part 5. A production policy would list only the programs the agent really uses.
+- **`curl` may reach the NVIDIA endpoint.** The lab policy lists `/usr/bin/curl` next to `node` so you can probe the endpoint by hand in Part 5. A production policy would list only the programs the agent really uses.
 
 ```bash
 cat > sandbox-lab.policy.yaml <<'EOF'
@@ -589,7 +611,7 @@ network_policies:
           - allow: { method: POST, path: "/v1/chat/completions" }
           - allow: { method: GET, path: "/v1/models" }
     binaries:
-      - { path: /usr/local/bin/openclaw }
+      - { path: /usr/local/bin/node }
       - { path: /usr/bin/curl }
 EOF
 ```
@@ -649,10 +671,12 @@ hint: "Both commands above must have run against the lab sandbox."
 success: "The filesystem policy allows the narrow write and blocks the broad one."
 ```
 
-#### Inspect the OpenShell deny log
+#### What the log shows after a filesystem denial
 
-The deny log shows OpenShell's enforcement decision — the useful debugging surface when
-NemoClaw or OpenClaw reports a policy failure.
+There is no `DENIED` line for that write. The Linux kernel refused it, and the
+`Permission denied` that `touch` printed is the evidence. OpenShell logs each network
+decision, as you will see in 5.3. For files it records how the Landlock rules were set up,
+in `CONFIG:` lines such as `Landlock ruleset built`, and not each refused access.
 
 ```bash
 openshell logs policy-lab --since 2m
@@ -664,10 +688,11 @@ The blocked write is the correct least-privilege outcome. Making all of `/sandbo
 writable would weaken the boundary merely to turn a red demonstration green.
 
 Filesystem policy is **static**: Landlock rules are fixed when the sandbox starts.
-If a real workload needs another write target, pre-provision the smallest required
-directory and add only that existing path to a reviewed preview policy before
-recreating a course-owned sandbox. With `best_effort`, a missing path is skipped;
-the policy does not create it for you.
+If a real workload needs another write target, add only that directory under
+`read_write` in a reviewed policy and recreate the sandbox. When the policy sets a
+process identity, as this one does, OpenShell creates a missing `read_write` directory
+when the sandbox starts and gives it to the sandbox user. A missing `read_only` path is
+skipped under `best_effort`.
 
 ### 5.2 Process
 
@@ -696,7 +721,7 @@ success: "Runtime identity matches the policy."
 This host isn't covered by the network policy you wrote, so OpenShell's egress proxy should deny the request. OpenClaw or any other tool inside the sandbox would see the same denial.
 
 ```bash
-openshell sandbox exec -n policy-lab -- curl -sv https://httpbin.org/get
+openshell sandbox exec -n policy-lab --timeout 30 -- curl -sv --max-time 20 https://httpbin.org/get
 ```
 
 Look for `403 Forbidden` on the proxy `CONNECT` line. The request never left the sandbox.
@@ -740,14 +765,16 @@ The same request that was blocked now succeeds — the policy was updated on the
 running sandbox without restarting it.
 
 ```bash
-openshell sandbox exec -n policy-lab -- curl -sS https://httpbin.org/get
+openshell sandbox exec -n policy-lab --timeout 30 -- curl -sS --max-time 20 https://httpbin.org/get
 ```
 
 ```check
 task: "`httpbin.org` is now reachable from the lab sandbox, without recreating it."
 command: |
-  openshell sandbox exec -n policy-lab -- curl -sS https://httpbin.org/get | grep -Eq '"url": *"https://httpbin.org/get"'
-hint: "Apply `httpbin.policy.yaml` with `claw policy-add`, wait a few seconds, and retry."
+  status=$(openshell sandbox exec -n policy-lab --timeout 30 -- curl -sS -o /dev/null --max-time 20 -w '%{http_code}' https://httpbin.org/get)
+  echo "HTTP_STATUS=$status"
+  [ -n "$status" ] && [ "$status" != 000 ] && [ "$status" != 403 ]
+hint: "Apply `httpbin.policy.yaml` with `claw policy-add`, wait a few seconds, and retry. The check passes on any answer from httpbin.org itself. `403` means the proxy refused the request. `000` means no answer arrived: the proxy refused the connection, or httpbin.org did not respond within 20 seconds. The `curl:` line above `HTTP_STATUS` says which."
 success: "Blocked, then allowed: a network rule was hot-reloaded on a running sandbox."
 ```
 
@@ -774,7 +801,7 @@ Your `network_policies` allow `integrate.api.nvidia.com` but say nothing about
 `api.openai.com`. The egress proxy blocks the connection before it leaves the sandbox.
 
 ```bash
-openshell sandbox exec -n policy-lab -- curl -sv https://api.openai.com/v1/models
+openshell sandbox exec -n policy-lab --timeout 30 -- curl -sv --max-time 20 https://api.openai.com/v1/models
 ```
 
 The `403 Forbidden` comes from the egress proxy, not from OpenAI. The request never
@@ -862,7 +889,7 @@ claw inference-check
 ```check
 task: "An unlisted model service is blocked, the listed one is reachable, and the managed sandbox answers through a placeholder, never a real key."
 command: |
-  ! openshell sandbox exec -n policy-lab -- curl -s -o /dev/null https://api.openai.com/v1/models || { echo "api.openai.com was not blocked."; exit 1; }
+  ! openshell sandbox exec -n policy-lab --timeout 30 -- curl -s -o /dev/null --max-time 20 https://api.openai.com/v1/models || { echo "api.openai.com was not blocked."; exit 1; }
   status=$(openshell sandbox exec -n policy-lab --timeout 20 -- sh -lc 'curl -sS -o /dev/null -w "%{http_code}" https://integrate.api.nvidia.com/v1/models')
   echo "HTTP_STATUS=$status"
   [ "$status" = 200 ] || exit 1

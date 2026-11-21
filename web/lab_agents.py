@@ -20,6 +20,11 @@ sandbox. Each asks ``shared.utils.mutations.authorize_mutation`` first, which
 needs ``ALLOW_MUTATIONS=1`` and ``MUTATION_TARGET=<sandbox>`` in the
 environment. Without them the command prints the plan, changes nothing, and
 exits with ``EXIT_SAFE_MODE``. The other commands only read.
+
+``agent-create`` and ``agent-skill-deploy`` leave existing state alone. A run that
+was cut short can leave an agent or skill that exists but does not verify, and
+then every later run would preserve it. ``--repair`` is the way out: it rewrites
+the course-owned identity, SOUL.md, or skill, and always needs the opt-in.
 """
 
 import argparse
@@ -196,22 +201,37 @@ def _verify(agent: CourseAgent, sandbox: str) -> tuple[bool, str]:
 
 
 def cmd_agent_create(args: argparse.Namespace) -> int:
-    """Verify the course agent, or create it from its canonical SOUL.md when authorized."""
+    """Verify the course agent, or create it from its canonical SOUL.md when authorized.
+
+    With ``--repair``, an existing agent that does not verify gets the course identity
+    and SOUL.md again. That changes the sandbox, so it needs the opt-in too.
+    """
     from shared.utils.mutations import authorize_mutation
-    from shared.utils.platform import create_and_onboard_agent, list_openclaw_agent_ids
+    from shared.utils.platform import (
+        PARTIAL_AGENT_ADVICE,
+        create_and_onboard_agent,
+        list_openclaw_agent_ids,
+    )
 
     agent = COURSE_AGENTS[args.agent]
     soul_md = agent.soul_text()
+    repair = getattr(args, "repair", False)
 
     # An existing agent is only verified, which changes nothing and needs no opt-in.
-    allowed = agent.agent_id in list_openclaw_agent_ids(args.sandbox)
+    exists = agent.agent_id in list_openclaw_agent_ids(args.sandbox)
+    allowed = exists and not repair
     if not allowed:
-        allowed = authorize_mutation(
-            action=f"Create the course-owned {agent.agent_id} agent from its canonical SOUL.md",
-            target=args.sandbox,
+        action = (
+            f"Repair the course-owned {agent.agent_id} agent: set its identity and SOUL.md again"
+            if exists
+            else f"Create the course-owned {agent.agent_id} agent from its canonical SOUL.md"
         )
+        allowed = authorize_mutation(action=action, target=args.sandbox)
     if not allowed:
-        print(f"SAFE MODE: {agent.agent_id} was absent and was not created.")
+        if exists:
+            print(f"SAFE MODE: {agent.agent_id} was not repaired.")
+        else:
+            print(f"SAFE MODE: {agent.agent_id} was absent and was not created.")
         return EXIT_SAFE_MODE
 
     ready, detail = create_and_onboard_agent(
@@ -220,13 +240,21 @@ def cmd_agent_create(args: argparse.Namespace) -> int:
         emoji=agent.emoji,
         soul_md=soul_md,
         sandbox=args.sandbox,
-        update_existing=False,
+        update_existing=repair,
     )
-    print(f"Agent: {detail}")
-    if not ready:
-        print("SAFE SKIP: existing or partial agent state was preserved; later deployment skips.")
+    # The shared helper's advice names a Python argument, which a cell cannot pass.
+    print(f"Agent: {detail.replace(f'. {PARTIAL_AGENT_ADVICE}', '')}")
+    if ready:
+        return 0
+    if repair:
+        print("NOT READY: the repair did not complete; the line above gives the reason.")
         return 1
-    return 0
+    print("SAFE SKIP: existing or partial agent state was preserved; later deployment skips.")
+    print(
+        "If this lesson created the agent and the run was cut short, run this step again "
+        "with `--repair` added at the end."
+    )
+    return 1
 
 
 def cmd_agent_verify(args: argparse.Namespace) -> int:
@@ -362,20 +390,27 @@ def cmd_agent_policy_add(args: argparse.Namespace) -> int:
 
 
 def cmd_agent_skill_deploy(args: argparse.Namespace) -> int:
-    """Install the canonical skill for one verified agent. Differing content is preserved."""
+    """Install the canonical skill for one verified agent. Differing content is preserved.
+
+    With ``--repair``, a workspace skill that differs from the course source is replaced.
+    """
     from shared.utils.mutations import authorize_mutation
     from shared.utils.platform import deploy_skill_to_agent
 
     agent = COURSE_AGENTS[args.agent]
+    repair = getattr(args, "repair", False)
     ready, detail = _verify(agent, args.sandbox)
     if not ready:
         print(f"Agent: {detail}")
         print(f"SAFE SKIP: {agent.agent_id} profile did not match; no skill was deployed.")
         return 1
-    if not authorize_mutation(
-        action=f"Deploy or preserve the {agent.agent_id} exact-agent skill",
-        target=args.sandbox,
-    ):
+    action = (
+        f"Deploy the {agent.agent_id} exact-agent skill, replacing a workspace copy that "
+        "differs from the course source"
+        if repair
+        else f"Deploy or preserve the {agent.agent_id} exact-agent skill"
+    )
+    if not authorize_mutation(action=action, target=args.sandbox):
         print("SAFE MODE: workspace and global skills were unchanged.")
         return EXIT_SAFE_MODE
 
@@ -383,12 +418,19 @@ def cmd_agent_skill_deploy(args: argparse.Namespace) -> int:
         agent.agent_id,
         str(agent.skill_dir),
         sandbox=args.sandbox,
-        overwrite_existing=False,
+        overwrite_existing=repair,
         remove_global=False,
     )
     print(detail)
+    if not ok and repair:
+        print("NOT READY: the repair did not complete; the line above gives the reason.")
+        return 1
     if not ok:
         print("SAFE SKIP: conflicting workspace skill was preserved; readiness is false.")
+        print(
+            "If this lesson installed the skill and the run was cut short, run this step "
+            "again with `--repair` added at the end."
+        )
         return 1
     print(f"SKILL_SCOPE_READY: {agent.skill_name} workspace skill is available or preserved.")
     return 0
@@ -421,7 +463,7 @@ def cmd_agent_skill_status(args: argparse.Namespace) -> int:
     info = _sandbox_exec(
         args.sandbox,
         ["openclaw", "skills", "info", skill, "--agent", agent.agent_id, "--json"],
-        timeout=20,
+        timeout=35,
     )
     ready, detail = _skill_info_is_ready(
         info, skill_name=skill, expected_dir=dest_dir, expected_file=dest_file
@@ -665,12 +707,22 @@ _AGENT_COMMANDS = (
 )
 
 
+# The two commands that can leave half-made state behind when a run is cut short.
+_REPAIRABLE = ("agent-create", "agent-skill-deploy")
+
+
 def add_commands(subparsers) -> None:
     """Register this module's subcommands on the ``claw`` parser."""
     for name, func, help_text in _AGENT_COMMANDS:
         command = subparsers.add_parser(name, help=help_text)
         command.add_argument("sandbox", help="exact sandbox name, normally $CLAW_SANDBOX")
         command.add_argument("agent", choices=sorted(COURSE_AGENTS), help="course agent ID")
+        if name in _REPAIRABLE:
+            command.add_argument(
+                "--repair",
+                action="store_true",
+                help="rewrite course-owned state that an interrupted run left half-made",
+            )
         command.set_defaults(func=func)
 
     dashboard = subparsers.add_parser("dashboard-url", help="print the OpenClaw dashboard URL")

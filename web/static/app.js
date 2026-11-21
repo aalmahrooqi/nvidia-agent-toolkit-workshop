@@ -150,6 +150,13 @@
     runButton.disabled = true;
     stopButton.hidden = false;
     setCellState(cell, "running", "Running…");
+    // Count the seconds, so a cell that prints nothing for a while still shows it is alive.
+    // The count sits beside the status, not in it: the status is announced by screen
+    // readers whenever it changes, and a count would be announced every second.
+    const clock = cell.querySelector(".cell-elapsed");
+    const ticker = setInterval(() => {
+      if (clock) clock.textContent = ` ${Math.floor((performance.now() - started) / 1000)}s`;
+    }, 1000);
 
     try {
       const response = await fetch("/api/run", {
@@ -199,6 +206,8 @@
       if (controller.signal.aborted) setCellState(cell, "stopped", "■ Stopped");
       else setCellState(cell, "fail", `✗ Could not run the cell. ${error.message}`);
     } finally {
+      clearInterval(ticker);
+      if (clock) clock.textContent = "";
       cell.controller = null;
       runButton.disabled = false;
       stopButton.hidden = true;

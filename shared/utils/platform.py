@@ -229,7 +229,7 @@ def openclaw_agent_state_path(agent_id: str) -> str:
     return f"{_OPENCLAW_STATE_ROOT}/agents/{agent_id}"
 
 
-def _list_openclaw_agents(sandbox: str = "agent", *, timeout: int = 15) -> list[dict]:
+def _list_openclaw_agents(sandbox: str = "agent", *, timeout: int = 35) -> list[dict]:
     """Return strict OpenClaw agent summaries from a read-only exact-target query."""
     sandbox = _validate_managed_sandbox_name(sandbox)
     if type(timeout) is not int or timeout < 1:
@@ -281,7 +281,7 @@ def _list_openclaw_agents(sandbox: str = "agent", *, timeout: int = 15) -> list[
     return inventory
 
 
-def list_openclaw_agent_ids(sandbox: str = "agent", *, timeout: int = 15) -> set[str]:
+def list_openclaw_agent_ids(sandbox: str = "agent", *, timeout: int = 35) -> set[str]:
     """Return the configured OpenClaw agent IDs from a strict read-only query."""
     return {item["id"] for item in _list_openclaw_agents(sandbox, timeout=timeout)}
 
@@ -1610,6 +1610,14 @@ done
     return result.returncode == 0
 
 
+# Appended when an existing agent does not match and the caller did not ask for a
+# repair. Callers that offer their own way to repair replace it with their own advice.
+PARTIAL_AGENT_ADVICE = (
+    "If this is a course-owned partial setup, review the existing "
+    "workspace and rerun with update_existing=True to repair it explicitly"
+)
+
+
 def verify_openclaw_agent_profile(
     agent_id: str,
     *,
@@ -1627,7 +1635,7 @@ def verify_openclaw_agent_profile(
         raise ValueError("soul_md must be a non-empty string")
 
     try:
-        inventory = _list_openclaw_agents(sandbox, timeout=15)
+        inventory = _list_openclaw_agents(sandbox, timeout=35)
     except RuntimeError as exc:
         return False, str(exc)
     summary = next((item for item in inventory if item["id"] == agent_id), None)
@@ -1718,7 +1726,7 @@ def create_and_onboard_agent(
     # 1. Prove whether the agent is already registered. Uncertain state must
     # never fall through into a create mutation.
     try:
-        inventory = _list_openclaw_agents(sandbox, timeout=15)
+        inventory = _list_openclaw_agents(sandbox, timeout=35)
     except RuntimeError as exc:
         return False, str(exc)
     existing_summary = next((item for item in inventory if item["id"] == agent_id), None)
@@ -1749,10 +1757,7 @@ def create_and_onboard_agent(
         if ready:
             return ready, detail
         if not update_existing:
-            return False, (
-                f"{detail}. If this is a course-owned partial setup, review the existing "
-                "workspace and rerun with update_existing=True to repair it explicitly"
-            )
+            return False, f"{detail}. {PARTIAL_AGENT_ADVICE}"
         if existing_summary.get("identitySource") == "identity":
             # This agent's identity lives in a workspace file somebody wrote. The
             # helper repairs identity through OpenClaw's config only and never
@@ -1808,7 +1813,9 @@ def create_and_onboard_agent(
                 emoji,
                 "--json",
             ],
-            timeout=20,
+            # The add before this has succeeded. A limit that is too short here leaves
+            # an agent that exists but does not verify.
+            timeout=50,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
         state = "created" if created else "found"
@@ -1939,7 +1946,7 @@ def deploy_skill_to_agent(
 
     expected_workspace = openclaw_workspace_path(agent_id)
     try:
-        inventory = _list_openclaw_agents(sandbox, timeout=15)
+        inventory = _list_openclaw_agents(sandbox, timeout=35)
     except RuntimeError as exc:
         return False, str(exc)
     agent_summary = next((item for item in inventory if item["id"] == agent_id), None)

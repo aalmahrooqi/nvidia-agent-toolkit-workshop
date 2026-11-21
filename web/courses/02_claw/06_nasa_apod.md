@@ -43,7 +43,7 @@ Step 4: Test it                 → Validate the live response before presenting
 
 **Why NASA APOD?** It's a compact real integration:
 
-- **Low-friction auth** — the checked-in lesson and deployed skill both use the public, rate-limited `DEMO_KEY`; a key in the course host's `.env` is deliberately out of scope and is not automatically injected into the sandbox agent
+- **Low-friction auth** — the lesson and the deployed skill both use NASA's public, rate-limited `DEMO_KEY`, so no credential is involved
 - **One endpoint** — `api.nasa.gov/planetary/apod`
 - **One HTTP method** — `GET`
 - **Visually impressive** — returns astronomy media with explanations
@@ -63,7 +63,7 @@ cat "$CLAW_COURSE_DIR/tracks/04-integrations/souls/nasa-explorer.md"
 
 `claw agent-create` asks OpenClaw inside the sandbox which agents exist. If `nasa-apod` is
 already registered, it only verifies that the identity (NASA Explorer, 🔭), the workspace,
-and the SOUL.md match the checked-in file; it never updates an agent that differs. If the
+and the SOUL.md match the checked-in file; it never updates an agent that differs, unless you add `--repair` (see below). If the
 agent is absent, creating it is a mutation, and mutations are off by default. Run it as-is:
 
 ```bash
@@ -71,25 +71,29 @@ claw agent-create "$CLAW_SANDBOX" nasa-apod
 ```
 
 For a missing agent you get `SAFE MODE`: the planned action, the two variables that would
-authorize it, and no change. Authorization is `ALLOW_MUTATIONS=1` plus a `MUTATION_TARGET`
-that equals the sandbox name exactly. Set both, run the one step, and clear them straight
-away so the opt-in covers a single bounded workflow:
+authorize it, and no change. The cell ends with `Exit code 3`, which is the helper's code
+for safe mode and not an error. Authorization is `ALLOW_MUTATIONS=1` plus a
+`MUTATION_TARGET` that equals the sandbox name exactly. Put both in front of the one
+command. They then apply to that command only, and the cell reports that command's result.
+In a terminal you would export them and unset them afterwards, which is what the helper's
+message describes.
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-create "$CLAW_SANDBOX" nasa-apod
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-create "$CLAW_SANDBOX" nasa-apod
 ```
 
 **Expected result:** the agent is created and verified through OpenClaw (`openclaw agents add`
 and `openclaw agents set-identity`, then SOUL.md is written into its workspace), or an
 existing agent is reported as already matching. A `SAFE SKIP` line means an existing or
-partial agent differs; it was preserved, and the deployment step later will skip.
+partial agent differs; it was preserved, and the deployment step later will skip. If this
+lesson created the agent and the run was cut short, for example by **Stop** or a timeout,
+run the cell again with `--repair` added at the end: it sets the identity and SOUL.md
+again.
 
 ```check
 task: The `nasa-apod` agent exists and its identity, workspace, and SOUL.md match the checked-in files.
 command: claw agent-verify "$CLAW_SANDBOX" nasa-apod
-hint: Run the three-line block above so `claw agent-create` is authorized for this sandbox. `claw agent-verify "$CLAW_SANDBOX" nasa-apod` names any mismatch.
+hint: "Run the authorized cell above, the one that starts with `ALLOW_MUTATIONS=1`. `claw agent-verify \"$CLAW_SANDBOX\" nasa-apod` names any mismatch. If this lesson created the agent and the run was cut short, run that cell again with `--repair` added at the end."
 success: The exact agent profile is verified.
 ```
 
@@ -118,7 +122,7 @@ cat "$CLAW_COURSE_DIR/tracks/04-integrations/skills/nasa-apod/SKILL.md"
 - **Body** — bounded API calls, response requirements, presentation rules, and error handling.
 - **Credential boundary** — `DEMO_KEY` only, as section 1 said.
 
-### The Full SKILL.md Spec
+### SKILL.md frontmatter at a glance
 
 ```yaml
 ---
@@ -135,6 +139,9 @@ metadata:
     os: ["linux", "darwin"]       # Supported platforms
 ---
 ```
+
+Other keys include `disable-model-invocation`, `requires.anyBins`, `requires.config`, and
+`always`; see [Creating Skills](https://docs.openclaw.ai/tools/creating-skills).
 
 A skill directory can also include optional supporting directories:
 
@@ -279,7 +286,9 @@ openshell sandbox exec -n "$CLAW_SANDBOX" --timeout 10 -- curl -4 -sS --max-time
 rule exists yet.
 
 This is the narrow entry the course adds: one host, one port, one method, one path, and
-the two binaries allowed to use it.
+two binaries. `node` is the program that runs OpenClaw, so that line covers OpenClaw and
+anything it starts; [Sandbox Policies](/learn/sandbox-policies) explains why a rule names
+`node` and not `openclaw`.
 
 ```yaml
 network_policies:
@@ -306,9 +315,7 @@ it, and it accepts only the exact shape above, not a broader superset. Without t
 opt-in it prints the plan and leaves the policy unchanged.
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-policy-add "$CLAW_SANDBOX" nasa-apod
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-policy-add "$CLAW_SANDBOX" nasa-apod
 ```
 
 The output shows the `openshell policy` command the course helper ran, then `ADDED` for a
@@ -317,14 +324,15 @@ course-owned addition or `PRESERVED` for an entry that was already there.
 ```check
 task: The live base policy holds the exact `nasa_apod` course entry, added by you or preserved.
 command: claw agent-policy-status "$CLAW_SANDBOX" nasa-apod
-hint: Run the three-line block above. If the entry is present but differs, the lesson will not replace it; that needs an operator's review.
+hint: Run the authorized cell above. If the entry is present but differs, the lesson will not replace it; that needs an operator's review.
 success: The sandbox may reach exactly `GET api.nasa.gov/planetary/apod`.
 ```
 
 When a usable APOD rule was pre-existing or explicitly added, repeat the request, this
 time piping the response through the same hardened contract you wrote in the exercise.
-Give the proxy a few seconds to pick up the rule first. The request forces IPv4, which
-has been the more reliable path through the sandbox proxy to `api.nasa.gov`.
+Give the proxy a few seconds to pick up the rule first. The request keeps the `-4` flag
+the checked-in skill uses; inside the sandbox curl talks only to the proxy, so the flag
+does not decide how NASA is reached.
 
 ```bash
 openshell sandbox exec -n "$CLAW_SANDBOX" --timeout 45 -- curl -4 -fsS --max-time 45 'https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY' | claw validate-json apod
@@ -362,9 +370,7 @@ openshell sandbox exec -n agent --no-tty -- \
 It deploys only to a verified agent and only after target-scoped authorization:
 
 ```bash
-export ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX"
-claw agent-skill-deploy "$CLAW_SANDBOX" nasa-apod
-unset ALLOW_MUTATIONS MUTATION_TARGET
+ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw agent-skill-deploy "$CLAW_SANDBOX" nasa-apod
 ```
 
 **Expected result:** an authorized new deployment succeeds, or an identical existing
@@ -384,7 +390,7 @@ If this cell or the deploy step reports an unknown agent id, the running gateway
 ```check
 task: The canonical `nasa-apod` skill is installed in the `nasa-apod` agent's workspace and visible to its model.
 command: claw agent-skill-status "$CLAW_SANDBOX" nasa-apod
-hint: Run the three-line deploy block above. If it printed `SAFE SKIP`, read the line before it for the reason.
+hint: Run the authorized deploy cell above. If it printed `SAFE SKIP`, read the line before it for the reason. If this lesson installed the skill and the run was cut short, run that cell again with `--repair` added at the end.
 success: The skill is scoped to one agent's workspace and matches the checked-in source.
 ```
 
@@ -400,8 +406,8 @@ With the `nasa_apod` rule in place, call APOD from the exact sandbox and accept 
 openshell sandbox exec -n "$CLAW_SANDBOX" --timeout 45 -- curl -4 -fsS --max-time 45 'https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY' | claw validate-json apod
 ```
 
-You should see a JSON response with `title`, `explanation`, `url`, and `hdurl`.
-**Open the `hdurl` link** to see the full-resolution astronomy image.
+You should see a JSON response with `title`, `explanation`, and `url`, and for an image
+also `hdurl`. **Open the `hdurl` link** to see the full-resolution picture.
 
 ### Historical Date Example
 
@@ -426,7 +432,7 @@ nemoclaw "$CLAW_SANDBOX" agent --agent nasa-apod \
 
 If this reports an unknown agent id even though the agent check passed, run `nemoclaw "$CLAW_SANDBOX" gateway restart` and send the prompt again. If the cell errors because the gateway is down, check it with `openshell sandbox exec -n "$CLAW_SANDBOX" -- openclaw gateway health`. If it reports `pairing required` or `scope upgrade pending approval`, wait a few seconds and run it again.
 
-Each run with `--agent nasa-apod` continues the same session; nothing resets it automatically. Resetting a session is a host-side NemoClaw lifecycle operation, not an in-chat `/new` message. If you want a clean transcript, reset the agent's main session:
+Each run with `--agent nasa-apod` continues the same session; nothing resets it automatically. In chat, `/new` or `/reset` starts a fresh session; sent from this page, either one needs the same `operator.admin` approval as the command below. If you want a clean transcript, reset the agent's main session:
 
 ```text
 nemoclaw <sandbox> sessions reset agent:nasa-apod:main
@@ -453,17 +459,17 @@ claw dashboard-url
 ## 7. What Just Happened
 
 ```text
-1. OpenClaw verifies SOUL.md       → Exact canonical NASA Explorer persona
+1. OpenClaw loads SOUL.md          → The persona `claw agent-verify` confirmed
 2. OpenClaw discovers SKILL.md    → Bounded DEMO_KEY APOD instructions
 3. User asks about APOD           → Agent selects the nasa-apod skill
 4. Agent constructs bounded curl  → HTTPS GET with fail-fast and max-time flags
 5. Sandbox runs the request       → Traffic traverses the egress proxy
 6. Proxy evaluates policy         → Exact GET /planetary/apod capability
-7. NASA returns JSON              → Response must pass the hardened validator
+7. NASA returns JSON              → The skill tells the agent to reject error documents
 8. Agent formats the result       → Title, summary, media link, and credit
 ```
 
-If any piece is missing, the lesson preserves state and refuses to claim the full round trip. A skill teaches behavior, policy controls egress, and deployment makes the skill visible to one agent; these are separate controls.
+If any piece is missing, the lesson preserves state and refuses to claim the full round trip. The deterministic validator ran only in this page's own probes; inside an agent turn, the only guard on the response is the skill's instruction. A skill teaches behavior, policy controls egress, and deployment makes the skill visible to one agent; these are separate controls.
 
 ---
 
@@ -471,7 +477,7 @@ If any piece is missing, the lesson preserves state and refuses to claim the ful
 
 - Inspected the canonical SOUL.md and SKILL.md without rewriting either file
 - Verified or safely preserved the exact agent profile before deployment
-- Rejected APOD policy supersets instead of treating broader access as equivalent
+- Added one narrow network rule and watched the same request go from blocked to allowed
 - Hardened live APOD response handling against malformed and unsafe payloads
 
 ## Next Steps
