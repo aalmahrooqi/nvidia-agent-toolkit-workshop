@@ -1,3 +1,34 @@
+/* ---- NVIDIA Sans, served by the site so every visitor gets it ---- */
+/* See fonts/NOTICE.txt. Text shows in the system's font until a file has loaded. */
+@font-face {
+  font-family: "NVIDIA Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/NVIDIASans-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "NVIDIA Sans";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/NVIDIASans-Italic.ttf") format("truetype");
+}
+@font-face {
+  font-family: "NVIDIA Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/NVIDIASans-Bold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "NVIDIA Sans";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/NVIDIASans-BoldItalic.ttf") format("truetype");
+}
+
 :root {
   --bg: #ffffff;
   --panel: #f5f7f5;
@@ -73,7 +104,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* NVIDIA Sans for everything but code, which keeps its monospace font. */
+  font: 16px/1.6 "NVIDIA Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 a { color: var(--accent); }

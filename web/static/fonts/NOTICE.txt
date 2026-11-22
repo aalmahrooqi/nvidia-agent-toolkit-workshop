@@ -1,0 +1,12 @@
+NVIDIA Sans
+
+The font files in this directory are NVIDIA Sans (Regular, Italic, Bold, Bold Italic),
+Version 3.000, designed by Dalton Maag Ltd.
+
+    Copyright 2022 NVIDIA Corporation. Modification of this file requires prior
+    written permission from NVIDIA Corporation.
+
+They are NVIDIA's own typeface, included unmodified so that this NVIDIA training site
+shows the same text font to every visitor. They are not covered by this repository's
+Apache-2.0 licence, and they may not be modified or reused outside this site without
+NVIDIA's permission.
