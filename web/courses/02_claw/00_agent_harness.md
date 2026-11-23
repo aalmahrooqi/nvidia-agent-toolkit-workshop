@@ -8,9 +8,12 @@ keys: []
 ---
 
 In *Agents from Scratch* you wrote about 70 lines of Python that turn a model into an agent.
-This course runs a full-size agent inside a sandbox, using three products: OpenClaw,
-OpenShell, and NemoClaw. That can look like a change of subject. It is the same subject, one
-level up. This lesson shows where the code you wrote sits among those three names.
+This course runs a full-size agent inside a sandbox, using three products:
+[OpenClaw](https://docs.openclaw.ai/),
+[OpenShell](https://docs.nvidia.com/openshell/v0.0.116/about/overview), and
+[NemoClaw](https://docs.nvidia.com/nemoclaw/latest/user-guide/openclaw/about/overview). That
+can look like a change of subject. It is the same subject, one level up. This lesson shows
+where the code you wrote sits among those three names.
 
 ```stack-map
 ```
@@ -34,6 +37,8 @@ is called an **agent harness**.
 > model itself", in the words of the
 > [LangChain article](https://blog.langchain.com/the-anatomy-of-an-agent-harness/) the formula
 > comes from.
+
+![An agent harness drawn as a box of agent logos in the center. A prompt arrives from the left, and arrows link the harness to AI models above, tools below, and a knowledge foundation on the right.](/assets/diagrams/agent-harness-resources.png "A Harness Connects an Agent to Resources")
 
 Here is your whole agent in one cell, with each part of the harness labelled. Two things
 are different from before. A small stand-in plays the model, so this page needs no API key.
@@ -215,11 +220,11 @@ production one is size, not kind.
 You could keep growing your own, and sometimes that is the right call. There are three ways
 to get a harness:
 
-| Way | What you get | Choose it when |
-|---|---|---|
-| Write your own | Full control, and every line to maintain. This is what you did in *Agents from Scratch*. | You are learning, or the job is small and fixed |
-| Use a framework | The loop, memory, and tool wiring as a library that you assemble in your own code | The agent is one part of an application you are building |
-| Run a ready-made harness | A finished agent that you configure instead of code | You want a capable assistant or coding agent working today |
+| Way | Examples | What you get | Choose it when |
+|---|---|---|---|
+| Write your own | The agent you built in *Agents from Scratch* | Full control, and every line to maintain | You are learning, or the job is small and fixed |
+| Use a framework | LangChain, LangGraph, LlamaIndex | The loop, memory, and tool wiring as a library that you assemble in your own code | The agent is one part of an application you are building |
+| Run a ready-made harness | OpenClaw, Hermes Agent, Deep Agents Code | A finished agent that you configure instead of code | You want a capable assistant or coding agent working today |
 
 This course takes the third way. NemoClaw can install any of these three:
 

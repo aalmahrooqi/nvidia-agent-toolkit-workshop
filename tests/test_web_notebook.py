@@ -100,6 +100,25 @@ def test_key_block_renders_a_password_field_and_never_a_value():
     assert "Stays in memory." in html
 
 
+def test_an_image_with_a_title_gets_the_title_as_its_caption():
+    text = (
+        "---\ntitle: T\n---\n"
+        'Before.\n\n![A "box" & arrows](/assets/diagrams/x.png "A Harness & <b>More</b>")\n\n'
+        "![no title](/assets/diagrams/y.png)\n\n"
+        'In a sentence ![inline](/assets/diagrams/z.png "Tooltip") it stays an image.\n'
+    )
+    html = parse_lesson(text, "t").html
+    assert (
+        '<figure class="lesson-figure">'
+        '<img src="/assets/diagrams/x.png" alt="A &quot;box&quot; &amp; arrows" />'
+        "<figcaption>A Harness &amp; &lt;b&gt;More&lt;/b&gt;</figcaption></figure>"
+    ) in html
+    # Only an image alone in its paragraph, with a title, becomes a figure.
+    assert html.count("<figure") == 1
+    assert '<p><img src="/assets/diagrams/y.png" alt="no title" /></p>' in html
+    assert '<img src="/assets/diagrams/z.png" alt="inline" title="Tooltip" /> it stays' in html
+
+
 def test_external_links_open_in_a_new_tab_and_internal_ones_do_not():
     text = (
         "---\ntitle: T\n---\n"

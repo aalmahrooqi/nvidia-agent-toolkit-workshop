@@ -42,7 +42,8 @@ assets open in place.
 Any other fence (``yaml``, ``text``, ...) is shown as plain code. Raw HTML in a
 lesson is escaped, so use Markdown: ``![alt](/assets/...)`` for images served
 from the repository's ``assets/`` directory, and ``> `` block quotes for
-callouts.
+callouts. An image on a line of its own with a title,
+``![alt](/assets/... "Caption")``, is shown with that title as its caption.
 """
 
 import html
@@ -398,12 +399,26 @@ def _stack_map(code: str) -> str:
     )
 
 
+# What mistune writes for ![alt](url "title"); alt and title are already escaped.
+_TITLED_IMAGE = re.compile(r'(<img src="[^"]*" alt="[^"]*") title="([^"]*)" />')
+
+
 class _LessonRenderer(mistune.HTMLRenderer):
     def __init__(self, kernel: str = "") -> None:
         super().__init__(escape=True)
         self.kernel = kernel
         self.checks: list[Check] = []
         self.terminal_blocks = 0
+
+    def paragraph(self, text: str) -> str:
+        """An image with a title, alone in its paragraph, shows the title as its caption."""
+        image = _TITLED_IMAGE.fullmatch(text.strip())
+        if image is None:
+            return super().paragraph(text)
+        return (
+            f'<figure class="lesson-figure">{image.group(1)} />'
+            f"<figcaption>{image.group(2)}</figcaption></figure>\n"
+        )
 
     def link(self, text: str, url: str, title: str | None = None) -> str:
         """Links to other sites open in a new tab, so the lesson and its output stay open."""

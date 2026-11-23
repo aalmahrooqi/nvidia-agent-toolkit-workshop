@@ -412,6 +412,10 @@ blockquote {
 
 /* ---- lesson images and collapsed solutions ---- */
 .lesson img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+/* An image with a title, alone in its paragraph: the title is its caption. */
+.lesson-figure { margin: 22px 0 26px; text-align: center; }
+.lesson-figure img { display: block; margin: 0 auto; }
+.lesson-figure figcaption { margin-top: 6px; color: var(--fg-dim); font-size: 14px; }
 
 details.solution { margin: 14px 0; }
 details.solution summary { cursor: pointer; color: var(--accent); font-size: 14px; }

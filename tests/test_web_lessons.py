@@ -36,7 +36,8 @@ EXPECTED_ORDER = [
 
 _RUNNABLE_FENCE = re.compile(r"^```(?:bash|sh|shell|terminal)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _LESSON_LINK = re.compile(r"\]\(/learn/([a-z0-9-]+)\)")
-_ASSET_LINK = re.compile(r"\]\(/assets/([^)\s]+)\)")
+# An image may carry a title, which the page shows as its caption.
+_ASSET_LINK = re.compile(r"\]\(/assets/([^)\s]+)(?: \"[^\"]*\")?\)")
 
 OPENSHELL_STUB = """#!/usr/bin/env bash
 # Stand-in for openshell. Sandboxes come from $STUB_SANDBOXES ("name:phase name:phase").
