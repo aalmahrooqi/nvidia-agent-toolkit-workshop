@@ -1,32 +1,33 @@
 /* ---- NVIDIA Sans, served by the site so every visitor gets it ---- */
-/* See fonts/NOTICE.txt. Text shows in the system's font until a file has loaded. */
+/* See fonts/NOTICE.txt. Text shows in the system's font until a file has loaded. The v=
+   argument lets browsers keep a file for good, so change it if a file is ever replaced. */
 @font-face {
   font-family: "NVIDIA Sans";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("fonts/NVIDIASans-Regular.ttf") format("truetype");
+  src: url("fonts/NVIDIASans-Regular.ttf?v=3.000") format("truetype");
 }
 @font-face {
   font-family: "NVIDIA Sans";
   font-style: italic;
   font-weight: 400;
   font-display: swap;
-  src: url("fonts/NVIDIASans-Italic.ttf") format("truetype");
+  src: url("fonts/NVIDIASans-Italic.ttf?v=3.000") format("truetype");
 }
 @font-face {
   font-family: "NVIDIA Sans";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url("fonts/NVIDIASans-Bold.ttf") format("truetype");
+  src: url("fonts/NVIDIASans-Bold.ttf?v=3.000") format("truetype");
 }
 @font-face {
   font-family: "NVIDIA Sans";
   font-style: italic;
   font-weight: 700;
   font-display: swap;
-  src: url("fonts/NVIDIASans-BoldItalic.ttf") format("truetype");
+  src: url("fonts/NVIDIASans-BoldItalic.ttf?v=3.000") format("truetype");
 }
 
 :root {
@@ -129,19 +130,6 @@ a { color: var(--accent); }
   display: block;
   width: auto;
   height: 34px;
-  border-radius: 6px;
-}
-
-.picker { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
-.picker-label { color: var(--fg-dim); }
-.picker select {
-  max-width: 46vw;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
 }
 
 .steps { display: flex; gap: 16px; margin-left: auto; font-size: 14px; white-space: nowrap; }
@@ -157,6 +145,113 @@ a { color: var(--accent); }
 
 .lesson { overflow-y: auto; padding: 28px 36px 64px; }
 .lesson > * { max-width: 46rem; }
+
+/* ---- course progress: a circle and a name per lesson, across the top of the lesson ---- */
+.progress {
+  /* The rim of a circle that is not filled yet, and the fainter line between circles. */
+  --track: color-mix(in srgb, var(--fg-dim) 70%, transparent);
+  --joint: color-mix(in srgb, var(--fg-dim) 45%, transparent);
+  margin-top: -6px;
+  margin-bottom: 22px;
+}
+/* One equal column per lesson, so the row is as wide as the text below it. */
+.progress-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Each column is a container, so the names can be hidden by how wide a column is. */
+.progress-steps li { position: relative; container-type: inline-size; }
+/* A line joins each circle to the one before it. */
+.progress-steps li + li::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: calc(-50% + 18px);
+  right: calc(50% + 18px);
+  height: 2px;
+  background: var(--joint);
+}
+.progress-steps a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px 2px;
+  border-radius: 6px;
+  color: var(--fg-dim);
+  font-size: 11.5px;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+}
+.progress-steps a:hover .progress-name { color: var(--accent-text); }
+.progress-steps a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.progress-dot {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  /* The rim fills clockwise by the share of the lesson's checks that have passed. */
+  background: conic-gradient(var(--accent) var(--done, 0%), var(--track) 0);
+}
+/* A hollow centre until the lesson is complete, then a tick. */
+.progress-dot::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+.progress-steps a[data-state="done"] .progress-dot { background: var(--accent-strong); }
+.progress-steps a[data-state="done"] .progress-dot::before {
+  /* The two borders add to this box's size, so 5px centres the tick in the 22px circle. */
+  inset: 5px auto auto 5px;
+  width: 10px;
+  height: 6px;
+  border: solid #10160f;
+  border-width: 0 0 2px 2px;
+  border-radius: 0;
+  background: none;
+  transform: rotate(-45deg);
+}
+/* The open lesson keeps a ring around its circle, and the ring pulses. */
+.progress-steps a[aria-current="page"] .progress-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  animation: progress-pulse 1.8s ease-out infinite;
+}
+@keyframes progress-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(118, 185, 0, 0.55); }
+  70%, 100% { box-shadow: 0 0 0 7px rgba(118, 185, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-steps a[aria-current="page"] .progress-dot::after { animation: none; }
+}
+/* The lesson's name under its circle, on at most three lines. */
+.progress-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  /* No wider than the column (the link's box plus its 4px of padding each side). Without
+     a limit the name is as wide as its longest word and prints over its neighbours. */
+  max-width: calc(100% + 8px);
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.progress-steps a[aria-current="page"] .progress-name { color: var(--fg); font-weight: 600; }
+/* Columns too narrow for a long word such as "Environment": the circles alone, each
+   still named for hover and screen readers. */
+@container (max-width: 4.5rem) {
+  .progress-name { display: none; }
+}
 
 .eyebrow {
   margin: 0;
@@ -222,7 +317,7 @@ blockquote {
 .btn-run, .btn-check {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: #0d1110;
+  color: #ffffff;
   font-weight: 600;
 }
 
@@ -378,7 +473,7 @@ details.solution .codeblock { margin-top: 8px; }
 .codeblock .btn-run {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: #0d1110;
+  color: #ffffff;
   font-weight: 600;
 }
 
@@ -470,6 +565,25 @@ body.home { height: auto; }
   background: var(--panel);
 }
 .course h2 { margin: 4px 0 6px; padding: 0; border: 0; }
+/* How much of the course this browser has finished: a bar and its percentage. */
+.course-progress { display: flex; align-items: center; gap: 14px; margin: 16px 0 14px; }
+.course-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg-dim) 30%, transparent);
+  overflow: hidden;
+}
+.course-bar-fill { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--accent-strong); }
+/* Room for "100% complete", so every course's bar is the same length whatever it shows. */
+.course-percent {
+  min-width: 7.5em;
+  color: var(--fg-dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
 .course-lessons { margin: 14px 0 18px; padding-left: 1.4rem; }
 .course-lessons li { padding: 3px 0; }
 .course-lessons .minutes { margin-left: 8px; color: var(--fg-dim); font-size: 13px; }
@@ -478,7 +592,7 @@ body.home { height: auto; }
   padding: 7px 16px;
   border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: #0d1110;
+  color: #ffffff;
   font-weight: 600;
   text-decoration: none;
 }
@@ -492,23 +606,17 @@ body.home { height: auto; }
   width: 200px;
   height: auto;
   margin-left: -20px;
-  border-radius: 10px;
 }
 
-/* The logo's wordmark is black. On a dark page it needs a white plate to stay readable,
-   until a white-wordmark version of the logo is added. */
+/* The logo comes in two files: a black wordmark for a light page and a white one for a
+   dark page. Both are in the page, and the theme shows one of them. */
+img.logo-dark { display: none; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-logo,
-  :root:not([data-theme="light"]) .hero-logo {
-    background: #ffffff;
-  }
-  :root:not([data-theme="light"]) .hero-logo { margin-left: 0; }
+  :root:not([data-theme="light"]) img.logo-light { display: none; }
+  :root:not([data-theme="light"]) img.logo-dark { display: block; }
 }
-:root[data-theme="dark"] .brand-logo,
-:root[data-theme="dark"] .hero-logo {
-  background: #ffffff;
-}
-:root[data-theme="dark"] .hero-logo { margin-left: 0; }
+:root[data-theme="dark"] img.logo-light { display: none; }
+:root[data-theme="dark"] img.logo-dark { display: block; }
 
 /* ---- agent map: the diagram that fills in as the course builds the agent ---- */
 .agent-map { margin: 22px 0 26px; text-align: center; }

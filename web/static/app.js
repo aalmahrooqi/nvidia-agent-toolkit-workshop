@@ -1,4 +1,5 @@
 // Lesson page behaviour: runnable cells, graded checks, API key fields, and the live shell.
+// The course list loads this file too: its progress bars read the same saved passes.
 (() => {
   "use strict";
 
@@ -313,23 +314,28 @@
 
   // ---- graded checks ------------------------------------------------------
   const STORE_KEY = "claw-training:passed";
+  // What passed on this page is also kept here, so the progress row still moves in a
+  // browser that refuses storage.
+  const passedHere = new Set();
 
   function passedChecks() {
+    let stored = [];
     try {
-      return new Set(JSON.parse(window.localStorage.getItem(STORE_KEY) || "[]"));
+      stored = JSON.parse(window.localStorage.getItem(STORE_KEY) || "[]");
     } catch {
-      return new Set();
+      // Storage is unavailable or holds something unreadable.
     }
+    return new Set([...(Array.isArray(stored) ? stored : []), ...passedHere]);
   }
 
   function rememberPass(key) {
+    passedHere.add(key);
     try {
-      const passed = passedChecks();
-      passed.add(key);
-      window.localStorage.setItem(STORE_KEY, JSON.stringify([...passed]));
+      window.localStorage.setItem(STORE_KEY, JSON.stringify([...passedChecks()]));
     } catch {
       // Progress is a convenience; the page works without storage.
     }
+    renderProgress();
   }
 
   function showResult(section, state, message, output) {
@@ -372,10 +378,78 @@
     }
   }
 
-  // ---- lesson picker ------------------------------------------------------
-  const picker = document.getElementById("lesson-picker");
-  if (picker) {
-    picker.addEventListener("change", (event) => window.location.assign(event.target.value));
+  // ---- course progress ----------------------------------------------------
+  // A lesson is complete when every check on it has passed in this browser. A lesson
+  // with no checks is complete once its last line has been on screen. A lesson page
+  // opens with a row of circles, one per lesson of its course; the course list shows a
+  // percentage bar in every course.
+  const READ_MARK = "read";
+  const steps = [...document.querySelectorAll(".progress a[data-slug]")];
+  const bars = [...document.querySelectorAll(".course-progress")];
+
+  // How far one lesson is: checks passed, whether it is complete, and its share from 0 to 1.
+  function lessonProgress(slug, checks, passed) {
+    const done = checks.filter((id) => passed.has(`${slug}/${id}`)).length;
+    const finished = checks.length ? done === checks.length : passed.has(`${slug}/${READ_MARK}`);
+    return { done, finished, share: finished ? 1 : done / (checks.length || 1) };
+  }
+
+  function renderProgress() {
+    const passed = passedChecks();
+    for (const step of steps) {
+      const checks = step.dataset.checks.split(" ").filter(Boolean);
+      const { done, finished, share } = lessonProgress(step.dataset.slug, checks, passed);
+
+      let state = "";
+      if (finished) state = "completed";
+      else if (done) state = `${done} of ${checks.length} checks passed`;
+      const here = step.getAttribute("aria-current") ? "this lesson" : "";
+      const notes = [here, state].filter(Boolean).join(", ");
+      const label = notes ? `${step.dataset.label} (${notes})` : step.dataset.label;
+      step.title = label;
+      step.setAttribute("aria-label", label);
+      // The stylesheet draws a tick for "done", and otherwise fills the circle's rim
+      // by the share of the checks passed.
+      if (finished) step.dataset.state = "done";
+      else delete step.dataset.state;
+      step.style.setProperty("--done", `${Math.round(share * 100)}%`);
+    }
+
+    // Every lesson of a course counts the same, and a lesson that is part done counts
+    // by its share. Only a course with every lesson complete shows 100%, and any
+    // progress at all shows at least 1%.
+    for (const bar of bars) {
+      const lessons = JSON.parse(bar.dataset.lessons);
+      let total = 0;
+      for (const [slug, checks] of lessons) total += lessonProgress(slug, checks, passed).share;
+      let percent = lessons.length ? Math.round((total / lessons.length) * 100) : 0;
+      if (total > 0) percent = Math.max(1, percent);
+      if (total < lessons.length) percent = Math.min(99, percent);
+      bar.querySelector(".course-bar").setAttribute("aria-valuenow", String(percent));
+      bar.querySelector(".course-bar-fill").style.width = `${percent}%`;
+      bar.querySelector(".course-percent").textContent = `${percent}% complete`;
+    }
+  }
+
+  renderProgress();
+  // Another tab of the same course passed a check.
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORE_KEY || event.key === null) renderProgress();
+  });
+  // Back and Forward can show this page again as it was, without running this script.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) renderProgress();
+  });
+
+  const ownStep = steps.find((step) => step.getAttribute("aria-current"));
+  const lessonEnd = document.querySelector(".pager");
+  if (ownStep && !ownStep.dataset.checks && lessonEnd && "IntersectionObserver" in window) {
+    const watcher = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      watcher.disconnect();
+      rememberPass(`${lesson}/${READ_MARK}`);
+    });
+    watcher.observe(lessonEnd);
   }
 
   // ---- buttons ------------------------------------------------------------

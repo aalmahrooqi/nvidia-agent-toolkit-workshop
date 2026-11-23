@@ -51,13 +51,14 @@ Now run this one. It uses `greeting` from the cell above:
 greeting.upper()
 ```
 
+If you ran them in order you see `'CELLS SHARE STATE'`. Each lesson has its own session, so
+variables do not carry over from one lesson to the next.
+
 You can also edit the cells and add your own code, for example, try fixing this syntax error:
+
 ```python
 print("Hey, welcome to the course!)
 ```
-
-If you ran them in order you see `'CELLS SHARE STATE'`. Each lesson has its own session, so
-variables do not carry over from one lesson to the next.
 
 ## Your NVIDIA API key
 

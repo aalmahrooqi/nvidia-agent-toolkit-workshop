@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agentic AI 101</title>
+  <link rel="icon" type="image/png" href="{{ static_url('favicon.png') }}">
   <script src="{{ static_url('theme.js') }}"></script>
   <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body class="home">
   <header class="topbar">
-    <a class="brand" href="/"><img class="brand-logo" src="{{ static_url('nvidia-logo.png') }}" alt="NVIDIA" width="99" height="34"><span>Agentic AI 101</span></a>
+    <a class="brand" href="/"><img class="brand-logo logo-light" src="{{ static_url('nvidia-logo.png') }}" alt="NVIDIA" width="99" height="34"><img class="brand-logo logo-dark" src="{{ static_url('nvidia-logo-dark.png') }}" alt="NVIDIA" width="99" height="34"><span>Agentic AI 101</span></a>
     <nav class="steps" aria-label="Display">
       <button type="button" id="theme-toggle" class="btn">🌙 Dark mode</button>
     </nav>
@@ -17,7 +18,8 @@
 
   <main class="catalog">
     <div class="hero">
-      <img class="hero-logo" src="{{ static_url('nvidia-logo.png') }}" alt="NVIDIA" width="200" height="69">
+      <img class="hero-logo logo-light" src="{{ static_url('nvidia-logo.png') }}" alt="NVIDIA" width="200" height="69">
+      <img class="hero-logo logo-dark" src="{{ static_url('nvidia-logo-dark.png') }}" alt="NVIDIA" width="200" height="69">
       <h1>Agentic AI 101</h1>
       <p class="subtitle">Build an AI agent from scratch, then learn to run one safely</p>
     </div>
@@ -27,6 +29,10 @@
       <p class="eyebrow">Course {{ number }} · {{ len(course.lessons) }} lessons · about {{ course.minutes // 60 }}h {{ course.minutes % 60 }}m</p>
       <h2>{{ course.title }}</h2>
       {% if course.summary %}<p>{{ course.summary }}</p>{% end %}
+      <div class="course-progress" data-lessons="{{ json_encode([[item.slug, [check.id for check in item.checks]] for item in course.lessons]) }}">
+        <div class="course-bar" role="progressbar" aria-label="Your progress in {{ course.title }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="course-bar-fill"></span></div>
+        <span class="course-percent">0% complete</span>
+      </div>
       <ol class="course-lessons">
         {% for lesson in course.lessons %}
         <li>
@@ -39,5 +45,6 @@
     </section>
     {% end %}
   </main>
+  <script src="{{ static_url('app.js') }}"></script>
 </body>
 </html>

@@ -456,24 +456,39 @@ class TestCoursePages(_SiteCase):
 
     def test_home_lists_both_courses_in_order(self):
         body = self.fetch("/").body.decode()
-        assert body.index("Agents from Scratch") < body.index("Claw Training: NemoClaw")
+        first = body.index("<h2>Agents from Scratch</h2>")
+        assert first < body.index("<h2>Run Agents Safely with NVIDIA Agent Toolkit</h2>")
+        assert "Claw Training" not in body, "the second course's old name"
         assert 'href="/learn/start-here"' in body and 'href="/learn/setup"' in body
+
+    def test_lesson_names_its_course_above_the_title(self):
+        body = self.fetch("/learn/setup").body.decode()
+        eyebrow = re.search(r'<p class="eyebrow">\s*(.*?)\s*</p>', body, re.DOTALL).group(1)
+        assert eyebrow.startswith("Run Agents Safely with NVIDIA Agent Toolkit · Lesson 2 of 8")
+        assert "Claw Training" not in body, "the second course's old name"
 
     def test_home_is_branded_with_the_logo_and_a_theme_toggle(self):
         body = self.fetch("/").body.decode()
         assert "<title>Agentic AI 101</title>" in body and "<h1>Agentic AI 101</h1>" in body
         assert 'id="theme-toggle"' in body and "/static/theme.js" in body
-        logo = re.search(r'<img class="hero-logo" src="([^"]+)" alt="NVIDIA"', body)
-        assert logo, "the landing page should show the NVIDIA logo"
-        image = self.fetch(logo.group(1))
-        assert image.code == 200 and image.headers["Content-Type"] == "image/png"
+        logos = dict(
+            re.findall(r'<img class="hero-logo logo-(\w+)" src="([^"]+)" alt="NVIDIA"', body)
+        )
+        assert sorted(logos) == ["dark", "light"], "the landing page should show the NVIDIA logo"
+        # A black wordmark for the light theme and a white one for the dark theme.
+        assert "/static/nvidia-logo.png" in logos["light"]
+        assert "/static/nvidia-logo-dark.png" in logos["dark"]
+        for address in logos.values():
+            image = self.fetch(address)
+            assert image.code == 200 and image.headers["Content-Type"] == "image/png"
         assert "<script>" not in body, "inline scripts would violate the page's own CSP"
 
     def test_lesson_pages_carry_the_site_name_and_theme_toggle(self):
         body = self.fetch("/learn/memory").body.decode()
         assert "· Agentic AI 101</title>" in body
         assert 'id="theme-toggle"' in body and "/static/theme.js" in body
-        assert '<img class="brand-logo"' in body and 'alt="NVIDIA"' in body
+        assert '<img class="brand-logo logo-light"' in body and 'alt="NVIDIA"' in body
+        assert '<img class="brand-logo logo-dark"' in body
         assert "🌙 Dark mode" in body
 
     def test_theme_button_labels_carry_an_emoji_for_each_mode(self):
@@ -492,7 +507,7 @@ class TestCoursePages(_SiteCase):
         assert "xterm" not in body
         assert "Lesson 2 of 8" in body
 
-    def test_lesson_picker_stays_within_the_course(self):
+    def test_lesson_links_stay_within_the_course(self):
         agents = self.fetch("/learn/memory").body.decode()
         assert "/learn/agent-loop" in agents and "/learn/sandbox-policies" not in agents
         claw = self.fetch("/learn/sandbox-policies").body.decode()

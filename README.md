@@ -114,7 +114,7 @@ uv run python -m web.server --dev
 | Course | What it covers | Cells |
 |---|---|---|
 | 1. Agents from Scratch | Build an agent in plain Python, one piece at a time: a bare model call, memory, tools, web search, the agent loop, guardrails, and why an agent needs a sandbox | Python, sharing one kernel per lesson |
-| 2. Claw Training | Connect the agent from Course 1 to the products that run one in production, then install NemoClaw, write sandbox policy, and run a policy-constrained agent | Shell commands, each run as its own cell; the opening lesson uses Python cells |
+| 2. Run Agents Safely with NVIDIA Agent Toolkit | Connect the agent from Course 1 to the products that run one in production, then install NemoClaw, write sandbox policy, and run a policy-constrained agent | Shell commands, each run as its own cell; the opening lesson uses Python cells |
 
 - **Lessons** are Markdown files under [`web/courses/`](web/courses/), one folder per course.
   A `bash` block is a shell cell. In a lesson with `kernel: python`, a `python` block is a

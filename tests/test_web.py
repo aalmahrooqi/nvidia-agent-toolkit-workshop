@@ -171,6 +171,26 @@ class TestSite(_SiteCase):
     def test_unknown_lesson_is_404(self):
         assert self.fetch("/learn/nope").code == 404
 
+    def test_lesson_page_opens_with_the_progress_row(self):
+        body = self.fetch("/learn/sample").body.decode()
+        # Inside the lesson column, so it is as wide as the lesson's text.
+        article = body.index('<article class="lesson">')
+        assert article < body.index('<nav class="progress"') < body.index('class="eyebrow"')
+        # The row names every lesson, so the top bar carries no list of them.
+        top_bar = body[body.index('<header class="topbar">') : body.index("</header>")]
+        assert "<select" not in top_bar and "<option" not in body
+
+    def test_pages_link_a_tab_icon_and_the_site_serves_it(self):
+        body = self.fetch("/learn/sample").body.decode()
+        link = re.search(r'<link rel="icon" type="image/png" href="([^"]+)">', body)
+        assert link, "the lesson page names no icon for the browser tab"
+        icon = self.fetch(link.group(1))
+        assert icon.code == 200 and icon.headers["Content-Type"] == "image/png"
+        assert icon.body.startswith(b"\x89PNG\r\n\x1a\n")
+        for page in ("lesson.html", "index.html", "access.html"):
+            template = (REPO_ROOT / "web" / "templates" / page).read_text(encoding="utf-8")
+            assert "static_url('favicon.png')" in template, page
+
     def test_passing_check(self):
         body = json.loads(self.post_check("check-1").body)
         assert body["passed"] is True
