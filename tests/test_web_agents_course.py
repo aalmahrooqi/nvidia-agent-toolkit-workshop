@@ -108,6 +108,8 @@ def _fake_post(url, headers=None, json=None, timeout=None):
             request = {"tool": "calculate", "args": {"expression": "1234 * 5678"}}
         elif "web_search" in system and any(word in low for word in ("newest", "everest")):
             request = {"tool": "web_search", "args": {"query": last}}
+        elif "run_shell" in system:
+            request = {"tool": "run_shell", "args": {"command": "whoami"}}
         else:
             request = {"tool": "get_time", "args": {}}
         return _chat(_json.dumps({"thought": "stub", **request}))
@@ -247,6 +249,13 @@ def test_exercise_stubs_fail_their_check_until_solved(path, tmp_path):
             await kernel.shutdown()
 
     asyncio.run(asyncio.wait_for(body(), timeout=120))
+
+
+def test_why_a_sandbox_lets_the_real_model_choose_the_commands():
+    """The lesson's one demonstration is a real model call: no scripted stand-in model."""
+    cells = [code for kind, code in _blocks(COURSE_DIR / "07_why_a_sandbox.md") if kind == "python"]
+    assert len(cells) == 2
+    assert "run_agent(" in cells[1] and "model=" not in cells[1]
 
 
 def test_lessons_never_contain_a_real_looking_key():
