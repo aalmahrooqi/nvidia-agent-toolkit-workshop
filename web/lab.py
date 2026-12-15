@@ -33,7 +33,7 @@ import yaml
 COMMAND_MODULES = ("web.lab_agents",)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-API_KEY_RE = re.compile(r"\S+")
+API_KEY_RE = re.compile(r"[A-Za-z0-9_.~+/=-]{16,}")
 SETUP_DONE_MARKER = "Setup complete."
 
 FS_EXERCISE_READ_ONLY = {"/usr", "/sandbox/reference"}
@@ -473,7 +473,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         key = getpass.getpass("Paste your NVIDIA API key (input stays hidden), then press Enter: ")
         key = key.strip()
     if not API_KEY_RE.fullmatch(key):
-        print("That is empty. Nothing was started; save the key again and re-run.")
+        print("That does not look like an API key. Nothing was started; save the key again and re-run.")
         return 1
 
     # A new run starts the log again, so show how the last one ended before it is gone.
