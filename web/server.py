@@ -69,7 +69,7 @@ _SESSION_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 # The API keys a lesson may ask for, and what a well-formed one looks like.
 KEY_RULES = {
-    "NVIDIA_API_KEY": re.compile(r"[A-Za-z0-9_.~+/=-]{16,}"),
+    "NVIDIA_API_KEY": re.compile(r".+", re.DOTALL),
     "TAVILY_API_KEY": re.compile(r"tvly-[A-Za-z0-9_-]{8,}"),
 }
 

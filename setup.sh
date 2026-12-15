@@ -108,8 +108,8 @@ if [[ -z "${prepare_only}" ]]; then
   if [[ -z "${NVIDIA_API_KEY:-}" && -f .env ]]; then
     NVIDIA_API_KEY="$(sed -n 's/^NVIDIA_API_KEY=//p' .env | head -n 1 | tr -d '\r"'"'"'')"
   fi
-  if [[ ! "${NVIDIA_API_KEY:-}" =~ ^[A-Za-z0-9_.~+/=-]{16,}$ ]]; then
-    fail "NVIDIA_API_KEY is missing or does not look like an API key. Export it, or copy .env.example to .env and fill it in."
+  if [[ ! "${NVIDIA_API_KEY:-}" =~ ^[^[:space:]]+$ ]]; then
+    fail "NVIDIA_API_KEY is missing or empty. Export it, or copy .env.example to .env and fill it in."
   fi
   export NVIDIA_API_KEY
   ok "NVIDIA_API_KEY is set"

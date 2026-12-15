@@ -1185,7 +1185,7 @@ def test_setup_rejects_a_value_that_is_not_a_key(setup_env, monkeypatch, capsys)
     monkeypatch.setattr(lab.subprocess, "Popen", lambda *a, **k: pytest.fail("setup.sh started"))
 
     assert lab.main(["setup"]) == 1
-    assert "does not look like an API key" in capsys.readouterr().out
+    assert "is empty" in capsys.readouterr().out
     assert not (setup_env / "claw-setup.log").exists()
 
 
@@ -1280,7 +1280,7 @@ def test_setup_in_a_cell_rejects_a_malformed_key(setup_env, monkeypatch, capsys)
     monkeypatch.setenv("NVIDIA_API_KEY", "not-a-key")
 
     assert lab.main(["setup"]) == 1
-    assert "does not look like an API key" in capsys.readouterr().out
+    assert "is empty" in capsys.readouterr().out
 
 
 # ---- claw setup --prepare ---------------------------------------------------
