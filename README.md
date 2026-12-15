@@ -71,7 +71,7 @@ Everything else below is for the rest of Course 2.
 - Node.js 22.19 or newer
 - [uv](https://docs.astral.sh/uv/), `curl`, `git`, and `strings` (the `binutils` package on
   Ubuntu, the Xcode Command Line Tools on macOS)
-- An NVIDIA API key (`nvapi-...`)
+- An NVIDIA inference API key (the workshop presenter provides it)
 - A host with no other NemoClaw release, and no other NemoClaw sandboxes, on it
 - Network access to `ghcr.io` (the sandbox image), `github.com`, and `registry.npmjs.org`
   (the NemoClaw installer builds its CLI from source)
@@ -88,7 +88,7 @@ itself.
 ### Run setup from a terminal (optional)
 
 ```bash
-export NVIDIA_API_KEY=nvapi-...     # or copy .env.example to .env and fill it in
+export NVIDIA_API_KEY=<key from the presenter>     # or copy .env.example to .env and fill it in
 ./setup.sh
 ```
 

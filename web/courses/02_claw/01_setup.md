@@ -8,8 +8,8 @@ keys: [NVIDIA_API_KEY]
 
 The labs in the rest of this course need the NemoClaw stack and its `agent` sandbox on this
 host. On this page you install them the way a new user does: one command, then NemoClaw's
-onboarding wizard asks you a few questions. You need one thing: an NVIDIA API key, which
-starts with `nvapi-`. Get one free at build.nvidia.com.
+onboarding wizard asks you a few questions. You need one thing: an NVIDIA API key. The
+presenter will provide you a key.
 
 ## What you will do
 
@@ -150,8 +150,8 @@ sandbox, remove it first, or the cell only reports `Already set up`: run
 ```key
 name: NVIDIA_API_KEY
 label: NVIDIA API key
-placeholder: nvapi-...
-hint: Get one free at build.nvidia.com. The site keeps it in memory for this browser until the site restarts, and never writes it to disk. Setup hands it to OpenShell.
+placeholder: Paste the key from the presenter
+hint: The presenter will provide you a key. The site keeps it in memory for this browser until the site restarts, and never writes it to disk. Setup hands it to OpenShell.
 ```
 
 ```bash
