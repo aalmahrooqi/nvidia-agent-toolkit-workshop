@@ -1,6 +1,6 @@
 ---
 name: nasa-apod
-description: "NASA Astronomy Picture of the Day. Use when the user asks about space, astronomy, NASA photos, today's space image, or an APOD from a specific date. Uses NASA's public DEMO_KEY inside the agent workspace. NOT for live telescope feeds, mission-control data, launch schedules, or real-time ISS tracking."
+description: "Today's NASA astronomy picture, an APOD for a given date, or a space photo request: fetch title, date, summary and image URL with curl."
 metadata: { "openclaw": { "emoji": "🔭", "requires": { "bins": ["curl"] } } }
 ---
 <!--
@@ -21,10 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Base: `https://api.nasa.gov/planetary/apod`
 
-This deployed skill uses NASA's public, rate-limited `DEMO_KEY`. A key stored in
-the notebook host's `.env` is not automatically available inside the agent
-workspace. An operator can configure separate, supported credential injection
-outside this lesson when higher limits are required.
+Use NASA's public `DEMO_KEY`; it is rate-limited.
 
 Some environments route this API more reliably over IPv4, so these bounded
 examples use `curl -4` and a 20-second transfer timeout.

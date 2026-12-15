@@ -6,6 +6,7 @@ host, in which cases it only warns, and that a missing piece does not stop the s
 from starting. They do not prove anything about a real Brev VM.
 """
 
+import json
 import os
 import pwd
 import shutil
@@ -19,15 +20,24 @@ from pathlib import Path
 import pytest
 import yaml
 
+from web import lab
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "launchable" / "bootstrap.sh"
-NEMOCLAW_TAG = yaml.safe_load((REPO_ROOT / "versions.yaml").read_text(encoding="utf-8"))[
-    "cli_tools"
-]["nemoclaw"]["install_tag"]
+PINS = yaml.safe_load((REPO_ROOT / "versions.yaml").read_text(encoding="utf-8"))["cli_tools"]
+NEMOCLAW_TAG = PINS["nemoclaw"]["install_tag"]
 ONBOARDING_IMAGE = f"ghcr.io/nvidia/nemoclaw/openclaw-sandbox:{NEMOCLAW_TAG}"
 LAB_IMAGE = "ghcr.io/nvidia/openshell-community/sandboxes/base:latest"
 # What `id -un` prints, whatever USER or LOGNAME say.
 LOGIN_USER = pwd.getpwuid(os.geteuid()).pw_name
+FAKE_KEY = "nvapi-" + "T3stOnlyKeyValue0123456789"
+# What `nemoclaw agent status --json` reports when a model answered.
+HEALTHY = {
+    "name": "agent",
+    "provider": "nvidia-prod",
+    "model": "nvidia/example-model",
+    "inferenceHealth": {"ok": True, "probed": True},
+}
 
 STUBS = {
     "node": '#!/usr/bin/env bash\necho "v24.18.0"\n',
@@ -39,6 +49,23 @@ STUBS = {
     # The only requests in these runs ask whether something answers on the site's port.
     # Saying yes means no site is started.
     "curl": "#!/usr/bin/env bash\nexit 0\n",
+    # A launch with a key runs the real setup.sh. To it, these two look like a host that
+    # already has the pinned release and its `agent` sandbox, so it only verifies them.
+    "nemoclaw": """#!/usr/bin/env bash
+case "$*" in
+  --version) echo "nemoclaw v$STUB_NEMOCLAW_VERSION" ;;
+  "agent status --json") echo "$STUB_INFERENCE" ;;
+  "agent status") echo "Sandbox: agent" ;;
+esac
+exit 0
+""",
+    "openshell": """#!/usr/bin/env bash
+case "$*" in
+  --version) echo "openshell $STUB_OPENSHELL_VERSION" ;;
+  "sandbox list") printf 'NAME  CREATED  PHASE\\nagent  1m  Ready\\n' ;;
+esac
+exit 0
+""",
     "docker": """#!/usr/bin/env bash
 case "$1" in
   info) exit "${STUB_DOCKER_INFO:-0}" ;;
@@ -124,6 +151,9 @@ def vm(tmp_path):
         "UV_NO_SYNC": "1",
         "STUB_DIR": str(tmp_path),
         "STUB_UNAME": "Linux",
+        "STUB_NEMOCLAW_VERSION": PINS["nemoclaw"]["expected_version"],
+        "STUB_OPENSHELL_VERSION": PINS["openshell"]["expected_version_range"]["min"],
+        "STUB_INFERENCE": json.dumps(HEALTHY),
     }
     # Nothing from the developer's shell decides what the script does.
     for name in list(env):
@@ -177,6 +207,66 @@ def test_a_fresh_vm_is_prepared_and_the_launch_completes(vm):
         "Launchable bootstrap complete.",
     ):
         assert line in result.stdout
+    vm.pull_log()
+
+
+def test_setup_at_launch_keeps_its_output_where_the_setup_lesson_looks(vm):
+    result = vm(NVIDIA_API_KEY=FAKE_KEY)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: setup.sh failed" not in result.stderr
+    assert "Launchable bootstrap complete." in result.stdout
+    # The log `claw setup` reads gets setup's output, and the launch log gets a copy.
+    log = vm.home / "claw-setup.log"
+    written = log.read_text(encoding="utf-8")
+    assert "Setup complete." in written and written in result.stdout
+    assert FAKE_KEY not in written + result.stdout + result.stderr
+    # The file has the mode of one the page's `claw setup` creates.
+    as_the_page_creates_it = vm.home / "page.log"
+    as_the_page_creates_it.open("wb").close()
+    assert mode(log) == mode(as_the_page_creates_it)
+    # A run that reached the end leaves `claw setup` nothing to report.
+    assert lab._unfinished_setup_tail(log, lines=25) is None
+    vm.pull_log()
+
+
+def test_a_setup_that_fails_at_launch_is_reported_and_the_site_still_starts(vm):
+    # The sandbox exists, and the model request that setup.sh ends with is refused.
+    refused = {"ok": False, "probed": True, "failureLabel": "unauthorized"}
+    # A log from an earlier run that finished. Like the page, a new run starts it again.
+    log = vm.home / "claw-setup.log"
+    log.write_text("Setup complete.\n", encoding="utf-8")
+
+    result = vm(
+        NVIDIA_API_KEY=FAKE_KEY,
+        STUB_INFERENCE=json.dumps({**HEALTHY, "inferenceHealth": refused}),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: setup.sh failed. The workshop site still starts" in result.stderr
+    assert "==> Starting the workshop site" in result.stdout
+    assert "Launchable bootstrap complete." in result.stdout
+    # How it ended is in the launch log and in the log `claw setup` reads, so the Setup
+    # lesson reports the failure instead of answering `Already set up`.
+    written = log.read_text(encoding="utf-8")
+    assert "First inference failed." in written and "First inference failed." in result.stdout
+    assert "Setup complete." not in written
+    assert FAKE_KEY not in written + result.stdout + result.stderr
+    assert "First inference failed." in lab._unfinished_setup_tail(log, lines=25)
+    vm.pull_log()
+
+
+def test_a_setup_log_that_cannot_be_written_does_not_stop_the_site(vm):
+    # A folder sits where the log goes, so setup cannot start and there is nothing to copy.
+    (vm.home / "claw-setup.log").mkdir()
+
+    result = vm(NVIDIA_API_KEY=FAKE_KEY)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING: setup.sh failed. The workshop site still starts" in result.stderr
+    assert "==> Starting the workshop site" in result.stdout
+    assert "Launchable bootstrap complete." in result.stdout
+    assert FAKE_KEY not in result.stdout + result.stderr
     vm.pull_log()
 
 
@@ -344,7 +434,20 @@ def test_the_site_also_listens_on_the_private_address_when_it_is_up(vm):
     assert "==> Starting the workshop site on 127.0.0.1,100.64.1.2, port 3000" in result.stdout
     assert "NOTE:" not in result.stdout
     assert "waiting up to a minute" not in result.stdout
+    # The step that chooses the addresses says what it chose, so its heading is not empty.
+    assert "    OK: loopback and 100.64.1.2, the address on the wt0 interface\n" in result.stdout
     vm.pull_log()
+
+
+def test_addresses_given_by_the_deployer_are_named_under_their_step(vm):
+    result = vm("--web-only", CLAW_WEB_HOST="127.0.0.1")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "==> Choosing the addresses the workshop site listens on\n"
+        "    OK: using the addresses in CLAW_WEB_HOST\n"
+    ) in result.stdout
+    assert "==> Starting the workshop site on 127.0.0.1, port 3000" in result.stdout
 
 
 def test_a_kernel_that_cannot_be_registered_does_not_stop_the_site(vm):

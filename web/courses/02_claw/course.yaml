@@ -1,4 +1,6 @@
 title: "Run Agents Safely with NVIDIA Agent Toolkit"
-summary: "Install the stack, write sandbox policy, and run a policy-constrained agent that calls real APIs."
-# Every step is a cell that runs on this host, so these lessons have no side shell.
-shell: false
+summary: "Install the stack, put a sandbox around an agent, then learn what the agent is made of (SOUL.md, skills, memory) and build two."
+# Every step is a cell that runs on this host, except the install step of the Setup lesson:
+# NemoClaw's onboarding wizard asks questions, so it runs in the terminal at the bottom of
+# the page. On every other page that terminal is an optional extra, closed until opened.
+shell: true

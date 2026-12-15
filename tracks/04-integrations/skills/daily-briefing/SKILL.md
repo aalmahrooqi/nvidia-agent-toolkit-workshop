@@ -1,6 +1,6 @@
 ---
 name: daily-briefing
-description: "Daily financial and technology briefing. Use when the user asks for a morning briefing, market update, daily summary, or what happened today. Reads CoinGecko, Frankfurter, Hacker News, Open-Meteo, and Nager.Date. NOT for real-time trading, investment advice, historical analysis, or financial modeling."
+description: "Morning briefing, market update or daily summary: crypto, FX, top tech stories, weather and next US holiday from five public APIs. Not investment advice."
 metadata: { "openclaw": { "emoji": "📊", "requires": { "bins": ["curl"] } } }
 ---
 <!--
@@ -51,7 +51,7 @@ infrastructure, or developer tools. Require a title before including a story.
 ### 4. Weather (Open-Meteo)
 
 ```bash
-curl -fsS --max-time 15 'https://api.open-meteo.com/v1/forecast?latitude=37.39&longitude=-122.08&current=temperature_2m,wind_speed_10m,relative_humidity_2m&temperature_unit=fahrenheit&forecast_days=1'
+curl -fsS --max-time 15 'https://api.open-meteo.com/v1/forecast?latitude=37.37&longitude=-121.96&current=temperature_2m,wind_speed_10m,relative_humidity_2m&temperature_unit=fahrenheit&forecast_days=1'
 ```
 
 The default location is Santa Clara, California. Require a `current` object with

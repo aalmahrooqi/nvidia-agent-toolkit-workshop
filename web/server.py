@@ -11,7 +11,7 @@ Everything is one process on the course host. The page talks to it these ways:
 * ``GET /learn/<slug>``   one lesson, rendered from its Markdown file
 * ``POST /api/run``       run one cell and stream its output back
 * ``POST /api/check``     run one lesson check by id and report pass or fail
-* ``POST /api/keys``      hold an API key in memory for this browser session
+* ``POST /api/keys``      hold an API key in memory for this browser
 * ``POST /api/kernel``    restart a lesson's Python kernel
 * ``WS  /ws/term``        a terminal in the page, bridged to a real shell
 
@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 import tornado.iostream
 import tornado.web
 from terminado import TermSocket, UniqueTermManager
+from tornado.log import access_log, app_log, gen_log
 
 from web.kernel import Kernel, KernelDied, KernelPool
 from web.lessons import Course, Lesson, LessonError, load_courses
@@ -55,7 +56,8 @@ REPO_ROOT = WEB_ROOT.parent
 TOKEN_COOKIE = "claw_web_token"
 REQUEST_MARKER = "claw-web"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-WILDCARD_HOSTS = frozenset({"", "0.0.0.0", "::"})
+# The same, as a browser on this machine names them in a Host header.
+LOCAL_HOST_NAMES = frozenset({"127.0.0.1", "localhost", "[::1]"})
 # A token that guards a shell on a reachable address has to be hard to guess.
 MIN_TOKEN_LENGTH = 12
 # Wrong access codes allowed from one address before it has to wait.
@@ -92,6 +94,10 @@ class Config:
     courses_dir: Path | None = None
     lab_cwd: Path = REPO_ROOT
     token: str = ""
+    # Started with --behind-login: a login in front of the site decides who gets in.
+    behind_login: bool = False
+    # The addresses the server listens on (--host).
+    listen_hosts: tuple[str, ...] = ()
     # Long enough for a check that asks NemoClaw to send a real model request.
     # Keep web.lab.INFERENCE_CHECK_TIMEOUT below this, so that helper can report a
     # slow model in its own words before the check is stopped.
@@ -111,6 +117,11 @@ class Config:
     def siblings(self, lesson: Lesson) -> list[Lesson]:
         """The lessons of the same course, in order."""
         return [other for other in self.lessons if other.course == lesson.course]
+
+    def local_names(self) -> frozenset[str]:
+        """The Host names answered when neither a token nor a login guards the site."""
+        listening = {f"[{host}]" if ":" in host else host for host in self.listen_hosts}
+        return LOCAL_HOST_NAMES | {name.lower() for name in listening}
 
     def process_env(self) -> dict[str, str]:
         """Environment for cells and checks: this process's, with the lab overrides applied."""
@@ -134,8 +145,88 @@ def clean_output(text: str) -> str:
     return redact(text)
 
 
-async def run_check(command: str, *, env: dict[str, str], cwd: Path, timeout: float):
-    """Run a grading command. Returns (passed, combined output)."""
+# The end of a piece of output that may go on in the next piece: an escape sequence
+# that has started, and, in the text without escape sequences, the start of a key.
+_OPEN_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?\Z")
+_KEY_START_RE = re.compile(r"(?:(?:nvapi|tvly)-?|nvap|nva|nv|n|tvl|tv|t)\Z")
+_KEY_BODY_RE = re.compile(r"[A-Za-z0-9_-]*")
+# An escape sequence that has not ended after this many characters is shown as it is,
+# so output that merely looks like the start of one is not held back for ever.
+_LONGEST_ESCAPE = 4096
+
+
+class OutputCleaner:
+    """``clean_output`` for output that arrives in pieces, as a running cell's does.
+
+    The end of a read can cut a key, an escape sequence or a ``\\r\\n`` in two, and
+    cleaning each piece on its own would let the rest of the key through. This keeps
+    what it needs from one piece to the next, so that whatever the pieces are, the
+    result is what ``clean_output`` makes of the whole text. Only an escape sequence
+    that has not ended yet is held back; end with ``feed("", final=True)`` to get it.
+    """
+
+    def __init__(self) -> None:
+        self._raw = ""  # held back: an escape sequence that has started but not ended
+        self._after_cr = False  # the text so far ends with "\r", already shown as "\n"
+        self._seen = ""  # the end of the text shown so far, if a key may start there
+        self._in_key = False  # the text so far ends inside a key, already hidden
+
+    def feed(self, piece: str, *, final: bool = False) -> str:
+        """Return what can be shown now. ``final`` also returns what was held back."""
+        raw = self._raw + piece
+        # Escape sequences go first, so that colour codes inside a key cannot hide it.
+        held = None if final else _OPEN_ESCAPE_RE.search(raw)
+        cut = held.start() if held and len(raw) - held.start() <= _LONGEST_ESCAPE else len(raw)
+        raw, self._raw = raw[:cut], raw[cut:]
+        text = _ANSI_RE.sub("", raw)
+        if not text:
+            return ""
+
+        if self._after_cr and text.startswith("\n"):
+            text = text[1:]  # the "\n" of a "\r\n" whose "\r" was the end of the last piece
+        self._after_cr = text.endswith("\r")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+        if self._in_key:
+            # This key's start was replaced in an earlier piece: drop the rest of it.
+            text = text[_KEY_BODY_RE.match(text).end() :]
+            if not text:
+                return ""
+        # A key may have started in what is already on the page: "nvapi-" is shown as
+        # it is, and only what follows it is replaced.
+        seen, text = self._seen, self._seen + text
+        ends_in_key = False
+
+        def hide(match: re.Match) -> str:
+            nonlocal ends_in_key
+            ends_in_key = match.end() == len(text)
+            return f"{match.group(1)}-[redacted]"
+
+        clean = _SECRET_RE.sub(hide, text)
+        self._in_key = ends_in_key
+        start = None if ends_in_key else _KEY_START_RE.search(text, max(len(text) - 6, 0))
+        self._seen = start.group() if start else ""
+        return clean[len(seen) :]
+
+
+def _kill_group(pid: int) -> None:
+    """Kill the process group a cell or a check was started in, if it still exists."""
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        # No such group any more. macOS answers PermissionError when every process
+        # left in the group has ended and is only waiting to be collected.
+        pass
+
+
+async def run_check(
+    command: str, *, env: dict[str, str], cwd: Path, timeout: float, running: set | None = None
+):
+    """Run a grading command. Returns (passed, combined output).
+
+    While the command runs its process is kept in ``running``, so that the server can
+    stop it when the server itself stops.
+    """
     process = await asyncio.create_subprocess_exec(
         "bash",
         "-c",
@@ -147,6 +238,8 @@ async def run_check(command: str, *, env: dict[str, str], cwd: Path, timeout: fl
         env=env,
         start_new_session=True,
     )
+    if running is not None:
+        running.add(process)
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except TimeoutError:
@@ -157,11 +250,72 @@ async def run_check(command: str, *, env: dict[str, str], cwd: Path, timeout: fl
             pass
         await process.wait()
         return False, f"The check did not finish within {timeout:g} seconds."
+    finally:
+        if running is not None:
+            running.discard(process)
     return process.returncode == 0, output.decode("utf-8", errors="replace")
 
 
+def _request_summary(request) -> str:
+    """A request for the log: its path, never its query string.
+
+    A token link is ``/?token=...``, and Tornado's own log lines have the whole address,
+    so a link that is refused would put the access code in the server log.
+    """
+    return f"{request.method} {request.path} ({request.remote_ip})"
+
+
+def log_request(handler: tornado.web.RequestHandler) -> None:
+    """Tornado's line for a finished request, at Tornado's levels, without the query string."""
+    status = handler.get_status()
+    if status < 400:
+        log = access_log.info
+    elif status < 500:
+        log = access_log.warning
+    else:
+        log = access_log.error
+    request = handler.request
+    log("%d %s %.2fms", status, _request_summary(request), 1000.0 * request.request_time())
+
+
 class _AccessMixin:
-    """Token gate shared by page, API, and WebSocket handlers."""
+    """Token gate, Host check, and log lines shared by page, API, and WebSocket handlers."""
+
+    def log_exception(self, typ, value, tb) -> None:
+        """Tornado's lines for a failed request, without the query string or the request."""
+        summary = _request_summary(self.request)
+        if isinstance(value, tornado.web.HTTPError):
+            message = value.get_message()
+            if message:
+                gen_log.warning("%d %s: %s", value.status_code, summary, message)
+        else:
+            app_log.error("Uncaught exception %s", summary, exc_info=(typ, value, tb))
+
+    def require_local_host(self) -> None:
+        """With no token and no login in front, answer only to this machine's own names.
+
+        A page on another site can re-point its own host name at 127.0.0.1 (DNS
+        rebinding). To the browser that page then is this site: its requests are
+        same-origin, so it can set the marker header, run cells, and open the terminal.
+        They still carry the page's own name in the Host header, which is how they are
+        told apart here. Allowed are localhost, 127.0.0.1, [::1] and the addresses the
+        server listens on, each with any port.
+
+        With a token nothing changes: the cookie already keeps such a page out. Under
+        --behind-login nothing changes either, on purpose: the Host header that Brev's
+        link delivers has never been observed on a real instance, and a wrong guess
+        would lock every learner out.
+        """
+        config: Config = self.settings["config"]
+        if config.token or config.behind_login:
+            return
+        if self.request.host_name not in config.local_names():
+            raise tornado.web.HTTPError(
+                403,
+                "Host %r is not answered: without CLAW_WEB_TOKEN or --behind-login the site "
+                "answers only to localhost, 127.0.0.1, [::1] and the addresses it listens on.",
+                self.request.host,
+            )
 
     def _token_ok(self, supplied: str | None) -> bool:
         token = self.settings["config"].token
@@ -199,7 +353,9 @@ class _AccessMixin:
             TOKEN_COOKIE,
             self.settings["config"].token,
             httponly=True,
-            samesite="Strict",
+            # Lax, not Strict: browsers withhold a Strict cookie from the redirect that follows
+            # a token link clicked on another site, which would show the access form instead.
+            samesite="Lax",
             # Behind an HTTPS proxy, never send the cookie over plain HTTP.
             secure=self.request.headers.get("X-Forwarded-Proto") == "https",
         )
@@ -254,6 +410,7 @@ class _PageHandler(_AccessMixin, tornado.web.RequestHandler):
         self.set_header("Referrer-Policy", "no-referrer")
 
     def prepare(self) -> None:
+        self.require_local_host()
         self.require_access()
         if self.settings.get("dev"):
             reload_lessons(self.application)
@@ -275,6 +432,9 @@ class _PageHandler(_AccessMixin, tornado.web.RequestHandler):
 
 def _local_path(value: str) -> str:
     """A path on this site to send a visitor to, never another site."""
+    # Browsers drop tabs and newlines from a URL, which would turn "/\t/host" into "//host".
+    if re.search(r"[\x00-\x20\x7f]", value):
+        return "/"
     return value if value.startswith("/") and not value.startswith(("//", "/\\")) else "/"
 
 
@@ -338,6 +498,16 @@ class _ApiHandler(_PageHandler):
     def deny_access(self) -> None:
         raise tornado.web.HTTPError(403, "A valid access token is required.")
 
+    def write_error(self, status_code: int, **kwargs) -> None:
+        """Answer a refused request in JSON, so the page can say why: ``{"message": ...}``.
+
+        The message is the one the ``HTTPError`` was raised with, or the HTTP reason
+        when it has none. Any other failure is in the server log only.
+        """
+        error = kwargs["exc_info"][1] if "exc_info" in kwargs else None
+        message = error.get_message() if isinstance(error, tornado.web.HTTPError) else None
+        self.finish({"message": message or self._reason})
+
     def _same_origin(self) -> bool:
         # A cross-site page cannot set this header without a CORS preflight,
         # which this server never grants.
@@ -397,6 +567,7 @@ class CheckHandler(_ApiHandler):
                 env=config.process_env(),
                 cwd=config.lab_cwd,
                 timeout=config.check_timeout,
+                running=self.settings["active_checks"],
             )
         message = (check.success or "Correct.") if passed else "Not yet."
         self.write({"passed": passed, "message": message, "output": clean_output(output)[-1500:]})
@@ -404,16 +575,20 @@ class CheckHandler(_ApiHandler):
     async def _check_in_kernel(self, lesson: Lesson, code: str, body: dict) -> tuple[bool, str]:
         """Run grading code against the learner's own variables."""
         kernel = await self.kernel_for(self.session(body.get("session")), lesson)
+        if kernel.busy:
+            # Do not wait behind the learner's own cell: the time limit below would run
+            # out during the wait, with nothing checked.
+            return False, "A cell is still running. Wait for it to finish, then check again."
         output, passed = "", False
         try:
             async with asyncio.timeout(self.settings["config"].check_timeout):
-                async for event in kernel.run(code):
+                async for event in kernel.run(code, owner=self):
                     if "output" in event:
                         output += event["output"]
                     else:
                         passed = event["ok"]
         except TimeoutError:
-            kernel.interrupt()
+            kernel.interrupt(self)  # stops this check's own code, never a learner's cell
             return False, "The check did not finish in time."
         except KernelDied as exc:
             return False, str(exc)
@@ -441,6 +616,8 @@ class RunHandler(_ApiHandler):
     process: asyncio.subprocess.Process | None = None
     kernel: Kernel | None = None
     connected = True
+    output_ended = False  # a bash cell's output has reached its end
+    stop_sent = False  # this request has asked its kernel to stop the cell
 
     async def post(self) -> None:
         body = self.json_body()
@@ -492,43 +669,52 @@ class RunHandler(_ApiHandler):
             env={**config.process_env(), **keys},
             start_new_session=True,
         )
-        active.add(self.process)
+        active.add(self)
+        if not self.connected:
+            self._kill()  # Stop arrived while bash was being started
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        cleaner = OutputCleaner()
         try:
             async with asyncio.timeout(config.run_timeout):
                 while chunk := await self.process.stdout.read(4096):
-                    await self._send({"output": clean_output(decoder.decode(chunk))})
+                    await self._send({"output": cleaner.feed(decoder.decode(chunk))})
+                self.output_ended = True
                 exit_code = await self.process.wait()
+            await self._send({"output": cleaner.feed("", final=True)})
             await self._send({"exit": exit_code})
         except TimeoutError:
             self._kill()
-            await self._send({"output": self._timeout_note()})
+            await self._send({"output": cleaner.feed("", final=True) + self._timeout_note()})
             await self._send({"exit": 124})
         finally:
             self._kill()
             await self.process.wait()
-            active.discard(self.process)
+            active.discard(self)
 
     async def _run_python(self, code: str, lesson: Lesson, session: str) -> None:
         config: Config = self.settings["config"]
+        cleaner = OutputCleaner()
         ok = False
         try:
             async with asyncio.timeout(config.run_timeout):
-                async for event in self.kernel.run(code):
+                # A cell whose page has gone by the time its turn comes is not run at all.
+                cell = self.kernel.run(code, owner=self, wanted=lambda: self.connected)
+                async for event in cell:
                     if "output" in event:
-                        await self._send({"output": clean_output(event["output"])})
+                        await self._send({"output": cleaner.feed(event["output"])})
                     else:
                         ok = event["ok"]
+            await self._send({"output": cleaner.feed("", final=True)})
             await self._send({"exit": 0 if ok else 1})
         except TimeoutError:
             # The cell may be stuck where an interrupt cannot reach it, so start over.
-            await self.settings["kernels"].restart(session, lesson.slug)
+            await self.settings["kernels"].restart(session, lesson.slug, self.kernel)
             note = self._timeout_note() + "The kernel was restarted; run the earlier cells again.\n"
-            await self._send({"output": note})
+            await self._send({"output": cleaner.feed("", final=True) + note})
             await self._send({"exit": 124})
         except KernelDied as exc:
-            await self.settings["kernels"].restart(session, lesson.slug)
-            await self._send({"output": f"\n{exc}\n"})
+            await self.settings["kernels"].restart(session, lesson.slug, self.kernel)
+            await self._send({"output": cleaner.feed("", final=True) + f"\n{exc}\n"})
             await self._send({"exit": 1})
 
     def _timeout_note(self) -> str:
@@ -552,21 +738,31 @@ class RunHandler(_ApiHandler):
         self._stop()
 
     def _stop(self) -> None:
-        if self.kernel is not None:
-            self.kernel.interrupt()  # keep the kernel and its variables
+        if self.kernel is not None and not self.stop_sent:
+            # Once, and only this request's own cell: both callers above can get here for
+            # one request, and a cell that is still waiting its turn must not stop the
+            # cell running ahead of it. The kernel and its variables are kept.
+            self.stop_sent = True
+            self.kernel.interrupt(self)
         self._kill()
 
     def _kill(self) -> None:
-        """End a bash cell's whole process group; it may have started children."""
-        if self.process is not None and self.process.returncode is None:
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        """End a bash cell's whole process group; it may have started children.
+
+        A process the cell left in the background keeps the cell's output open after
+        bash itself has ended, and is still in the group, so the group is signalled
+        for as long as bash runs or the output is open. After that nothing is
+        signalled: a cell that finished leaves a quiet background process alone, and
+        the group's number may by then belong to something else.
+        """
+        if self.process is None:
+            return
+        if self.process.returncode is None or not self.output_ended:
+            _kill_group(self.process.pid)
 
 
 class KeysHandler(_ApiHandler):
-    """Hold a learner's API keys in memory, for their browser session only.
+    """Hold a learner's API keys in memory, for their browser, until the site restarts.
 
     A key is never written to disk, logged, or sent back. It is handed to that
     session's Python kernels as an environment variable, because the learner's
@@ -618,7 +814,12 @@ class TerminalHandler(_AccessMixin, TermSocket):
     """Terminal WebSocket. Tornado's default origin check already limits it to this site."""
 
     def prepare(self) -> None:
+        self.require_local_host()
         self.require_access()
+
+
+class _StaticFiles(_AccessMixin, tornado.web.StaticFileHandler):
+    """Tornado's file handler, with this site's log lines: no query string."""
 
 
 def make_app(
@@ -641,16 +842,24 @@ def make_app(
             (r"/api/kernel", KernelHandler),
             (r"/ws/term", TerminalHandler, {"term_manager": term_manager}),
             # Diagrams referenced by lessons. Public repository content, so not token-gated.
-            (r"/assets/(.*)", tornado.web.StaticFileHandler, {"path": str(REPO_ROOT / "assets")}),
+            (r"/assets/(.*)", _StaticFiles, {"path": str(REPO_ROOT / "assets")}),
         ],
         template_path=str(WEB_ROOT / "templates"),
         static_path=str(WEB_ROOT / "static"),
+        static_handler_class=_StaticFiles,
         config=config,
+        log_function=log_request,
+        # A shell that prints nothing sends nothing, and a proxy in front of the site may
+        # close a connection that has been quiet for a minute or two, which ends the shell.
+        # A ping every 30 seconds keeps it open. A missed answer closes nothing.
+        websocket_ping_interval=30,
+        websocket_ping_timeout=0,
         # Dev mode re-reads lessons, templates, and static files on every request.
         dev=dev,
         compiled_template_cache=not dev,
         static_hash_cache=not dev,
         active_runs=set(),
+        active_checks=set(),
         session_keys={},
         access_failures={},
         kernels=KernelPool(
@@ -661,13 +870,11 @@ def make_app(
 
 
 async def shutdown_app(app: tornado.web.Application, term_manager: UniqueTermManager) -> None:
-    """Stop everything the app started: running cells, kernels, and shells."""
-    for process in list(app.settings["active_runs"]):
-        if process.returncode is None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    """Stop everything the app started: running cells and checks, kernels, and shells."""
+    for run in list(app.settings["active_runs"]):
+        run._kill()
+    for process in list(app.settings["active_checks"]):
+        _kill_group(process.pid)
     await app.settings["kernels"].shutdown()
     await term_manager.kill_all()
 
@@ -684,7 +891,7 @@ def resolve_sandbox_name() -> str:
         return "agent"
 
 
-def build_config(token: str) -> Config:
+def build_config(token: str, *, hosts: tuple[str, ...] = (), behind_login: bool = False) -> Config:
     from shared.utils.platform import openclaw_workspace_path
 
     courses_dir = WEB_ROOT / "courses"
@@ -701,6 +908,8 @@ def build_config(token: str) -> Config:
         courses=tuple(courses),
         courses_dir=courses_dir,
         token=token,
+        behind_login=behind_login,
+        listen_hosts=tuple(hosts),
         lab_cwd=lab_cwd,
         lab_env={
             "PATH": os.pathsep.join([*search_path, os.environ.get("PATH", "")]),
@@ -739,7 +948,9 @@ def check_exposure(hosts: list[str], token: str, behind_login: bool) -> None:
         )
     for host in exposed:
         try:
-            private = host not in WILDCARD_HOSTS and not ipaddress.ip_address(host).is_global
+            address = ipaddress.ip_address(host)
+            # "::0" and "0:0:0:0:0:0:0:0" are every address too, so ask the address itself.
+            private = not address.is_unspecified and not address.is_global
         except ValueError:
             private = False
         if not private:
@@ -752,7 +963,8 @@ def check_exposure(hosts: list[str], token: str, behind_login: bool) -> None:
 
 async def serve(config: Config, hosts: list[str], port: int, *, dev: bool = False) -> None:
     app, term_manager = make_app(config, dev=dev)
-    servers = [app.listen(port, address=host) for host in hosts]
+    # The largest request the page sends is one cell (Config.max_code_bytes) as JSON.
+    servers = [app.listen(port, address=host, max_body_size=1024 * 1024) for host in hosts]
     for host in hosts:
         print(f"Agentic AI 101: http://{host}:{port}/", flush=True)
     if dev:
@@ -794,10 +1006,18 @@ def main() -> None:
 
     # The token comes from the environment only, so it never shows up in `ps`.
     token = os.environ.get("CLAW_WEB_TOKEN", "")
+    if re.search(r"[^\x21-\x7e]", token):
+        # Printable ASCII only. A cookie cannot hold most other characters, and a link that
+        # carries an accented code in another encoding is refused with part of it logged.
+        raise SystemExit(
+            "CLAW_WEB_TOKEN must not contain spaces, tabs, or control characters, or any "
+            "character outside ASCII (an accented letter or an emoji, for example)."
+        )
     hosts = [host.strip() for host in args.host.split(",")]
     check_exposure(hosts, token, args.behind_login)
 
-    asyncio.run(serve(build_config(token), hosts, args.port, dev=args.dev))
+    config = build_config(token, hosts=tuple(hosts), behind_login=args.behind_login)
+    asyncio.run(serve(config, hosts, args.port, dev=args.dev))
 
 
 if __name__ == "__main__":

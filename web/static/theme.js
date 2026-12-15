@@ -32,6 +32,8 @@
       button.textContent = current() === "dark" ? "☀️ Light mode" : "🌙 Dark mode";
     };
     label();
+    // The system setting can change while the page is open, and the page follows it.
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", label);
 
     button.addEventListener("click", () => {
       const next = current() === "dark" ? "light" : "dark";

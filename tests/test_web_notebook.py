@@ -100,6 +100,14 @@ def test_key_block_renders_a_password_field_and_never_a_value():
     assert "Stays in memory." in html
 
 
+def _image_link(address: str, alt: str) -> str:
+    """The opening tag of the link that a lesson image sits in."""
+    return (
+        f'<a class="image-link" href="{address}" target="_blank" rel="noopener noreferrer" '
+        f'aria-label="{alt} (opens at full size in a new tab)">'
+    )
+
+
 def test_an_image_with_a_title_gets_the_title_as_its_caption():
     text = (
         "---\ntitle: T\n---\n"
@@ -108,15 +116,53 @@ def test_an_image_with_a_title_gets_the_title_as_its_caption():
         'In a sentence ![inline](/assets/diagrams/z.png "Tooltip") it stays an image.\n'
     )
     html = parse_lesson(text, "t").html
+    box = "A &quot;box&quot; &amp; arrows"
     assert (
         '<figure class="lesson-figure">'
-        '<img src="/assets/diagrams/x.png" alt="A &quot;box&quot; &amp; arrows" />'
+        f"{_image_link('/assets/diagrams/x.png', box)}"
+        f'<img src="/assets/diagrams/x.png" alt="{box}" /></a>'
         "<figcaption>A Harness &amp; &lt;b&gt;More&lt;/b&gt;</figcaption></figure>"
     ) in html
     # Only an image alone in its paragraph, with a title, becomes a figure.
     assert html.count("<figure") == 1
-    assert '<p><img src="/assets/diagrams/y.png" alt="no title" /></p>' in html
-    assert '<img src="/assets/diagrams/z.png" alt="inline" title="Tooltip" /> it stays' in html
+    assert (
+        f"<p>{_image_link('/assets/diagrams/y.png', 'no title')}"
+        '<img src="/assets/diagrams/y.png" alt="no title" /></a></p>'
+    ) in html
+    assert '<img src="/assets/diagrams/z.png" alt="inline" title="Tooltip" /></a> it stays' in html
+
+
+def test_an_image_is_a_link_that_opens_its_file_at_full_size():
+    text = (
+        "---\ntitle: T\n---\n"
+        "![A diagram](/assets/diagrams/x.png)\n\n"
+        "![](/assets/diagrams/y.png)\n\n"
+        "[![Linked](/assets/diagrams/z.png)](/learn/memory)\n\n"
+        '[![Linked too](/assets/diagrams/w.png "Its Caption")](https://build.nvidia.com)\n'
+    )
+    html = parse_lesson(text, "t").html
+    # The link opens in a new tab, and its name says so after saying what the image shows.
+    assert (
+        '<p><a class="image-link" href="/assets/diagrams/x.png" target="_blank" '
+        'rel="noopener noreferrer" aria-label="A diagram (opens at full size in a new tab)">'
+        '<img src="/assets/diagrams/x.png" alt="A diagram" /></a></p>'
+    ) in html
+    # An image with no text of its own is still named.
+    unnamed = _image_link("/assets/diagrams/y.png", "Image")
+    assert f'{unnamed}<img src="/assets/diagrams/y.png" alt="" /></a>' in html
+    # An image that the lesson made a link keeps that link, and gets no second one inside it.
+    linked = '<a href="/learn/memory"><img src="/assets/diagrams/z.png" alt="Linked" /></a>'
+    assert f"<p>{linked}</p>" in html
+    assert (
+        '<figure class="lesson-figure">'
+        '<a target="_blank" rel="noopener noreferrer" href="https://build.nvidia.com">'
+        '<img src="/assets/diagrams/w.png" alt="Linked too" /></a>'
+        "<figcaption>Its Caption</figcaption></figure>"
+    ) in html
+    assert html.count("<a ") == html.count("</a>") == 4
+    # An address the renderer refuses as an image is refused as a link too.
+    harmful = parse_lesson("---\ntitle: T\n---\n![x](javascript:alert(1))\n", "t").html
+    assert "javascript:" not in harmful and 'href="#harmful-link"' in harmful
 
 
 def test_external_links_open_in_a_new_tab_and_internal_ones_do_not():
@@ -131,7 +177,8 @@ def test_external_links_open_in_a_new_tab_and_internal_ones_do_not():
         in html
     )
     assert '<a href="/learn/memory">next</a>' in html
-    assert html.count("target=") == 1
+    # The other new tab is the image's own file.
+    assert html.count("target=") == 2 and _image_link("/assets/diagrams/x.png", "diagram") in html
 
 
 def test_links_work_inside_key_hints_and_check_text():
@@ -177,6 +224,52 @@ def test_agent_map_fills_in_up_to_the_lessons_step():
     last = _map_html("step: sandbox\ncaption: Everything except the `sandbox`.")
     assert last.count("am-node am-built") == 6 and "am-unknown" not in last
     assert "Everything except the <code>sandbox</code>." in last
+
+
+def test_agent_map_is_described_by_what_it_shows_not_by_its_caption():
+    shape = "Diagram of the agent: one piece in the center with six pieces around it."
+    all_but_sandbox = "LLM, Memory, Tools, Web search, Agent loop, Guardrails"
+    expected = {
+        "step: none": f"{shape} All seven are empty.",
+        "step: llm": f"{shape} Highlighted in this lesson: LLM. Still empty: 6 pieces.",
+        "step: tools": (
+            f"{shape} Built: LLM, Memory. Highlighted in this lesson: Tools. Still empty: 4 pieces."
+        ),
+        "step: guardrails": (
+            f"{shape} Built: LLM, Memory, Tools, Web search, Agent loop. "
+            "Highlighted in this lesson: Guardrails. Still empty: 1 piece."
+        ),
+        "step: sandbox\ncaption: The last piece cannot be built in Python.": (
+            f"{shape} Built: {all_but_sandbox}. Highlighted in this lesson: Sandbox."
+        ),
+    }
+    for body, label in expected.items():
+        html = _map_html(body)
+        assert re.search(r'<svg [^>]*role="img" aria-label="([^"]*)"', html).group(1) == label
+        # A screen reader reads the caption too, so the picture must not say it again.
+        caption = re.search(r"<figcaption>(.*?)</figcaption>", html).group(1)
+        assert caption and caption not in label and label not in caption
+
+
+def test_agent_map_box_is_cut_to_the_drawing():
+    """No empty margin at the sides, so the labels are as large as a narrow screen allows."""
+    html = _map_html("step: sandbox")
+    box = re.search(r'<svg viewBox="([^"]+)"', html).group(1)
+    assert box == "72 0 496 376"
+    left, _, width, _ = (int(number) for number in box.split())
+
+    edges = []
+    for x, radius in re.findall(r'<circle cx="(\d+)" cy="\d+" r="(\d+)"', html):
+        ring = 3  # half of the widest ring the stylesheet draws, rounded up
+        edges += [int(x) - int(radius) - ring, int(x) + int(radius) + ring]
+    labels = re.findall(r'<text class="am-label" x="(\d+)" y="\d+">([^<]+)</text>', html)
+    assert len(labels) == 7
+    for x, label in labels:
+        half = len(label) * 14 * 0.65 / 2  # 14px bold text, on the wide side
+        edges += [int(x) - half, int(x) + half]
+    for ends in re.findall(r'<line [^>]*x1="(\d+)" [^>]*x2="(\d+)"', html):
+        edges += [int(end) for end in ends]
+    assert left < min(edges) and max(edges) < left + width, (min(edges), max(edges))
 
 
 def test_agent_map_rejects_unknown_steps():
@@ -480,10 +573,16 @@ class TestCoursePages(_SiteCase):
         assert "Claw Training" not in body, "the second course's old name"
         assert 'href="/learn/start-here"' in body and 'href="/learn/setup"' in body
 
+    def test_home_gives_each_course_its_lesson_count_and_time(self):
+        body = self.fetch("/").body.decode()
+        assert "Course 1 · 8 lessons · about 2h 5m</p>" in body
+        # Whole hours are printed with no "0m".
+        assert "Course 2 · 7 lessons · about 3h</p>" in body
+
     def test_lesson_names_its_course_above_the_title(self):
         body = self.fetch("/learn/setup").body.decode()
         eyebrow = re.search(r'<p class="eyebrow">\s*(.*?)\s*</p>', body, re.DOTALL).group(1)
-        assert eyebrow.startswith("Run Agents Safely with NVIDIA Agent Toolkit · Lesson 2 of 8")
+        assert eyebrow.startswith("Run Agents Safely with NVIDIA Agent Toolkit · Lesson 2 of 7")
         assert "Claw Training" not in body, "the second course's old name"
 
     def test_home_is_branded_with_the_logo_and_a_theme_toggle(self):
@@ -522,7 +621,7 @@ class TestCoursePages(_SiteCase):
     def test_notebook_lesson_has_cells_and_no_shell(self):
         body = self.fetch("/learn/bare-llm").body.decode()
         assert 'data-kernel="python"' in body and 'class="no-shell"' in body
-        assert 'id="kernel-restart"' in body and 'id="terminal"' not in body
+        assert 'id="kernel-restart"' in body and 'id="terminal' not in body
         assert "xterm" not in body
         assert "Lesson 2 of 8" in body
 
@@ -530,7 +629,8 @@ class TestCoursePages(_SiteCase):
         agents = self.fetch("/learn/memory").body.decode()
         assert "/learn/agent-loop" in agents and "/learn/sandbox-policies" not in agents
         claw = self.fetch("/learn/sandbox-policies").body.decode()
-        assert 'class="no-shell"' in claw and 'id="terminal"' not in claw
+        # One centered column, with the terminal as a closed drawer at the bottom of the page.
+        assert 'class="no-shell has-terminal"' in claw and 'id="terminal-drawer"' in claw
         assert 'id="kernel-restart"' not in claw and 'data-kind="bash"' in claw
         assert "/learn/nasa-apod" in claw and "/learn/agent-loop" not in claw
 
@@ -538,6 +638,19 @@ class TestCoursePages(_SiteCase):
         config = self._app.settings["config"]
         for lesson in config.lessons:
             assert self.fetch(f"/learn/{lesson.slug}").code == 200, lesson.slug
+
+    def test_every_lesson_image_links_to_its_own_file_and_the_site_serves_it(self):
+        files = []
+        for lesson in self._app.settings["config"].lessons:
+            images = re.findall(r'<img src="([^"]+)"', lesson.html)
+            links = re.findall(r'<a class="image-link" href="([^"]+)" target="_blank"', lesson.html)
+            assert links == images, lesson.slug
+            files += links
+        assert files, "the courses show at least one image"
+        for address in sorted(set(files)):
+            image = self.fetch(address)
+            assert image.code == 200, address
+            assert image.headers["Content-Type"].startswith("image/"), address
 
 
 class TestDevReload(_SiteCase):
@@ -582,7 +695,7 @@ class TestDevReload(_SiteCase):
         self.write_lesson("Second version", title="Renamed")
         body = self.page()
         assert "Second version" in body and "First version" not in body
-        assert "<h1>Renamed</h1>" in body
+        assert '<h1 id="lesson-title" tabindex="-1">Renamed</h1>' in body
 
     def test_a_broken_edit_keeps_the_last_good_version(self):
         assert "First version" in self.page()

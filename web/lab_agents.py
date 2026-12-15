@@ -3,7 +3,7 @@
 The NASA APOD and Daily Financial Briefing notebooks call course helpers in
 ``shared/utils`` to create an agent, add its network policy, and install its
 skill. These commands call the same helpers with the same arguments, so the
-lessons keep the notebooks' preserve-first and safe-mode behaviour:
+lessons keep the notebooks' preserve-first behavior:
 
     claw agent-create "$CLAW_SANDBOX" nasa-apod
     claw agent-verify "$CLAW_SANDBOX" nasa-apod
@@ -13,25 +13,23 @@ lessons keep the notebooks' preserve-first and safe-mode behaviour:
     claw agent-skill-status "$CLAW_SANDBOX" nasa-apod
     claw dashboard-url
     ... | claw validate-json apod
-    claw check-apod-validator apod_validator.py
 
 ``agent-create``, ``agent-policy-add``, and ``agent-skill-deploy`` change the
-sandbox. Each asks ``shared.utils.mutations.authorize_mutation`` first, which
-needs ``ALLOW_MUTATIONS=1`` and ``MUTATION_TARGET=<sandbox>`` in the
-environment. Without them the command prints the plan, changes nothing, and
-exits with ``EXIT_SAFE_MODE``. The other commands only read.
+sandbox, and they act when they are run. The notebooks ask for an opt-in first
+(``shared.utils.mutations``); a lesson cell does not, because each learner works
+in a sandbox the course created for them. The other commands only read.
 
-``agent-create`` and ``agent-skill-deploy`` leave existing state alone. A run that
-was cut short can leave an agent or skill that exists but does not verify, and
-then every later run would preserve it. ``--repair`` is the way out: it rewrites
-the course-owned identity, SOUL.md, or skill, and always needs the opt-in.
+Nothing that already exists is overwritten: a matching agent is only verified, a
+policy entry is never replaced, and an agent or workspace skill that differs is
+left alone. A run that was cut short can leave an agent or skill that exists but
+does not verify, and then every later run would leave it alone too. ``--repair``
+is the way out: it writes the course identity, SOUL.md, or skill again.
 """
 
 import argparse
 import json
 import os
 import re
-import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -42,9 +40,6 @@ from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INTEGRATIONS = REPO_ROOT / "tracks" / "04-integrations"
-
-# Distinct from 1 (failed or conflicting) so a script can tell "not authorized" apart.
-EXIT_SAFE_MODE = 3
 
 # How many lines of a probe's JSON `validate-json` echoes before the verdict.
 JSON_ECHO_LINES = 40
@@ -201,44 +196,20 @@ def _verify(agent: CourseAgent, sandbox: str) -> tuple[bool, str]:
 
 
 def cmd_agent_create(args: argparse.Namespace) -> int:
-    """Verify the course agent, or create it from its canonical SOUL.md when authorized.
+    """Create the course agent from its canonical SOUL.md, or verify one that exists.
 
-    With ``--repair``, an existing agent that does not verify gets the course identity
-    and SOUL.md again. That changes the sandbox, so it needs the opt-in too.
+    An existing agent that differs is left alone. With ``--repair`` it gets the course
+    identity and SOUL.md again.
     """
-    from shared.utils.mutations import authorize_mutation
-    from shared.utils.platform import (
-        PARTIAL_AGENT_ADVICE,
-        create_and_onboard_agent,
-        list_openclaw_agent_ids,
-    )
+    from shared.utils.platform import PARTIAL_AGENT_ADVICE, create_and_onboard_agent
 
     agent = COURSE_AGENTS[args.agent]
-    soul_md = agent.soul_text()
     repair = getattr(args, "repair", False)
-
-    # An existing agent is only verified, which changes nothing and needs no opt-in.
-    exists = agent.agent_id in list_openclaw_agent_ids(args.sandbox)
-    allowed = exists and not repair
-    if not allowed:
-        action = (
-            f"Repair the course-owned {agent.agent_id} agent: set its identity and SOUL.md again"
-            if exists
-            else f"Create the course-owned {agent.agent_id} agent from its canonical SOUL.md"
-        )
-        allowed = authorize_mutation(action=action, target=args.sandbox)
-    if not allowed:
-        if exists:
-            print(f"SAFE MODE: {agent.agent_id} was not repaired.")
-        else:
-            print(f"SAFE MODE: {agent.agent_id} was absent and was not created.")
-        return EXIT_SAFE_MODE
-
     ready, detail = create_and_onboard_agent(
         agent.agent_id,
         name=agent.name,
         emoji=agent.emoji,
-        soul_md=soul_md,
+        soul_md=agent.soul_text(),
         sandbox=args.sandbox,
         update_existing=repair,
     )
@@ -249,7 +220,7 @@ def cmd_agent_create(args: argparse.Namespace) -> int:
     if repair:
         print("NOT READY: the repair did not complete; the line above gives the reason.")
         return 1
-    print("SAFE SKIP: existing or partial agent state was preserved; later deployment skips.")
+    print("NOT READY: the line above gives the reason.")
     print(
         "If this lesson created the agent and the run was cut short, run this step again "
         "with `--repair` added at the end."
@@ -339,7 +310,6 @@ def cmd_agent_policy_status(args: argparse.Namespace) -> int:
 
 def cmd_agent_policy_add(args: argparse.Namespace) -> int:
     """Add the agent's missing course entries. Existing entries are never replaced."""
-    from shared.utils.mutations import authorize_mutation
     from shared.utils.policies import load_base_policy, upsert_network_policies
 
     agent = COURSE_AGENTS[args.agent]
@@ -347,21 +317,20 @@ def cmd_agent_policy_add(args: argparse.Namespace) -> int:
     def classify(policy: dict) -> tuple[set[str], set[str], set[str]]:
         return classify_entries(policy, agent.policy, agent.entry_matches)
 
-    # Read immediately before the decision so stale state cannot authorize a change.
-    matching, missing, conflicting = classify(load_base_policy(args.sandbox))
-    if conflicting:
-        print(f"PRESERVED: existing entries were not changed: {sorted(conflicting)}")
-        print("SAFE SKIP: they are not the exact course shape; live probes need operator review.")
-        return 1
-    if not missing:
-        print("PRESERVED: every required policy entry already matches the course shape.")
+    def report_unchanged(conflicting: set[str]) -> int:
+        if conflicting:
+            print(
+                "NOT READY: these entries exist but differ from the course entries, and were "
+                f"not replaced: {sorted(conflicting)}"
+            )
+            return 1
+        print("PRESERVED: the live policy already holds every course entry; nothing was changed.")
         return 0
-    if not authorize_mutation(
-        action=f"Add the course-owned network policy entries: {sorted(missing)}",
-        target=args.sandbox,
-    ):
-        print("SAFE MODE: missing rules were not added; live probes will be blocked.")
-        return EXIT_SAFE_MODE
+
+    # Read immediately before deciding, so the decision is about the live policy.
+    matching, missing, conflicting = classify(load_base_policy(args.sandbox))
+    if conflicting or not missing:
+        return report_unchanged(conflicting)
 
     try:
         policy = upsert_network_policies(
@@ -371,21 +340,19 @@ def cmd_agent_policy_add(args: argparse.Namespace) -> int:
             replace_existing=False,
         )
     except RuntimeError:
-        # A concurrent or rerun entry is never overwritten. Re-read before deciding
-        # whether the exact course capability is now available.
+        # An entry that appeared since the read above is never overwritten. Read again
+        # and report what is there now.
         matching, missing, conflicting = classify(load_base_policy(args.sandbox))
-        if conflicting:
-            print(f"PRESERVED: concurrent entries were not replaced: {sorted(conflicting)}")
-            return 1
-        if missing:
+        if missing and not conflicting:
             raise
-        print("PRESERVED: another writer added the exact entries before this apply.")
-        return 0
+        return report_unchanged(conflicting)
 
     matching, missing, conflicting = classify(policy)
     if missing or conflicting:
-        raise RuntimeError("Applied policy did not retain the requested narrow shape")
-    print(f"ADDED: course-owned policy entries are ready: {sorted(matching)}")
+        raise RuntimeError(
+            "the change was applied, but the policy does not hold the course entries as written"
+        )
+    print(f"ADDED: the live policy now holds the course entries: {sorted(matching)}")
     return 0
 
 
@@ -394,7 +361,6 @@ def cmd_agent_skill_deploy(args: argparse.Namespace) -> int:
 
     With ``--repair``, a workspace skill that differs from the course source is replaced.
     """
-    from shared.utils.mutations import authorize_mutation
     from shared.utils.platform import deploy_skill_to_agent
 
     agent = COURSE_AGENTS[args.agent]
@@ -402,17 +368,8 @@ def cmd_agent_skill_deploy(args: argparse.Namespace) -> int:
     ready, detail = _verify(agent, args.sandbox)
     if not ready:
         print(f"Agent: {detail}")
-        print(f"SAFE SKIP: {agent.agent_id} profile did not match; no skill was deployed.")
+        print("NOT READY: no skill was deployed. The line above says what is wrong with the agent.")
         return 1
-    action = (
-        f"Deploy the {agent.agent_id} exact-agent skill, replacing a workspace copy that "
-        "differs from the course source"
-        if repair
-        else f"Deploy or preserve the {agent.agent_id} exact-agent skill"
-    )
-    if not authorize_mutation(action=action, target=args.sandbox):
-        print("SAFE MODE: workspace and global skills were unchanged.")
-        return EXIT_SAFE_MODE
 
     ok, detail = deploy_skill_to_agent(
         agent.agent_id,
@@ -426,13 +383,13 @@ def cmd_agent_skill_deploy(args: argparse.Namespace) -> int:
         print("NOT READY: the repair did not complete; the line above gives the reason.")
         return 1
     if not ok:
-        print("SAFE SKIP: conflicting workspace skill was preserved; readiness is false.")
+        print("NOT READY: the line above gives the reason.")
         print(
             "If this lesson installed the skill and the run was cut short, run this step "
             "again with `--repair` added at the end."
         )
         return 1
-    print(f"SKILL_SCOPE_READY: {agent.skill_name} workspace skill is available or preserved.")
+    print("SKILL_SCOPE_READY: the skill is in this agent's workspace and visible to its model.")
     return 0
 
 
@@ -452,7 +409,7 @@ def cmd_agent_skill_status(args: argparse.Namespace) -> int:
     dest_dir = f"{openclaw_workspace_path(agent.agent_id)}/skills/{skill}"
     dest_file = f"{dest_dir}/SKILL.md"
 
-    installed = _sandbox_read_regular_file(args.sandbox, dest_file, timeout=8)
+    installed = _sandbox_read_regular_file(args.sandbox, dest_file, timeout=15)
     if installed.returncode != 0:
         print(f"Skill '{skill}' is not installed in the {agent.agent_id} workspace.")
         return 1
@@ -476,7 +433,7 @@ def cmd_agent_skill_status(args: argparse.Namespace) -> int:
 
 
 def apod_payload_is_usable(payload: object) -> bool:
-    """The hardened APOD response contract (the exercise's reference answer)."""
+    """What ``validate-json apod`` accepts: text fields, an ISO date, image or video, HTTPS."""
     if not isinstance(payload, dict):
         return False
     required_text = ("date", "title", "explanation", "media_type", "url")
@@ -593,11 +550,11 @@ def cmd_validate_json(args: argparse.Namespace) -> int:
     return 0
 
 
-# ---- NASA response-hardening exercise ----------------------------------------
+# ---- sample APOD documents ---------------------------------------------------
 
 
 def apod_exercise_cases() -> list[tuple[object, bool, str]]:
-    """The exercise's deterministic fixtures: (payload, expected verdict, label)."""
+    """Sample APOD documents for the tests: (payload, whether it is usable, label)."""
     valid_image = {
         "date": "2026-01-15",
         "title": "A Test Nebula",
@@ -636,53 +593,10 @@ def apod_exercise_cases() -> list[tuple[object, bool, str]]:
     ]
 
 
-def apod_validator_failures(validate: Callable[[object], object]) -> list[str]:
-    """Run a learner's validator over every fixture. Empty list means correct."""
-    failures = []
-    for payload, expected, label in apod_exercise_cases():
-        try:
-            observed = validate(payload)
-        except (Exception, SystemExit) as exc:
-            failures.append(f"{label}: raised {type(exc).__name__}")
-            continue
-        if observed != expected:
-            failures.append(f"{label}: expected {expected}, got {observed!r}")
-    return failures
-
-
-def load_apod_validator(path: Path) -> Callable[[object], object]:
-    """Run a learner's Python file and return its ``validate_apod_payload``."""
-    validate = runpy.run_path(str(path)).get("validate_apod_payload")
-    if not callable(validate):
-        raise ValueError("it must define a function named validate_apod_payload")
-    return validate
-
-
-def cmd_check_apod_validator(args: argparse.Namespace) -> int:
-    path = Path(args.file)
-    if not path.is_file():
-        print(f"{path} does not exist yet.", file=sys.stderr)
-        return 1
-    try:
-        validate = load_apod_validator(path)
-    except (Exception, SystemExit) as exc:
-        print(f"{path} could not be loaded: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
-
-    failures = apod_validator_failures(validate)
-    if failures:
-        print("The validator gets these fixtures wrong:")
-        for failure in failures:
-            print(f"- {failure}")
-        return 1
-    print("NASA_RESPONSE_HARDENING_OK")
-    return 0
-
-
 # ---- registration ------------------------------------------------------------
 
 _AGENT_COMMANDS = (
-    ("agent-create", cmd_agent_create, "verify a course agent, or create it when authorized"),
+    ("agent-create", cmd_agent_create, "create a course agent, or verify one that exists"),
     ("agent-verify", cmd_agent_verify, "check a course agent's identity and SOUL.md (read-only)"),
     (
         "agent-policy-status",
@@ -692,12 +606,12 @@ _AGENT_COMMANDS = (
     (
         "agent-policy-add",
         cmd_agent_policy_add,
-        "add an agent's missing course policy entries when authorized",
+        "add an agent's missing course policy entries",
     ),
     (
         "agent-skill-deploy",
         cmd_agent_skill_deploy,
-        "install an agent's canonical skill when authorized",
+        "install an agent's canonical skill",
     ),
     (
         "agent-skill-status",
@@ -721,7 +635,7 @@ def add_commands(subparsers) -> None:
             command.add_argument(
                 "--repair",
                 action="store_true",
-                help="rewrite course-owned state that an interrupted run left half-made",
+                help="write the course's version again over what an interrupted run left half-made",
             )
         command.set_defaults(func=func)
 
@@ -734,9 +648,3 @@ def add_commands(subparsers) -> None:
     validate.add_argument("shape", choices=sorted(JSON_SHAPES))
     validate.add_argument("--quiet", action="store_true", help="print only the verdict")
     validate.set_defaults(func=cmd_validate_json)
-
-    check = subparsers.add_parser(
-        "check-apod-validator", help="grade the NASA response-hardening exercise"
-    )
-    check.add_argument("file")
-    check.set_defaults(func=cmd_check_apod_validator)

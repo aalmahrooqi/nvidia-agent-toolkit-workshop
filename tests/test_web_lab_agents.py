@@ -20,11 +20,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from shared.utils import platform, policies
-from web import lab_agents
+from shared.utils import mutations, platform, policies
+from web import lab, lab_agents
 from web.lessons import parse_lesson
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+COURSES_DIR = REPO_ROOT / "web" / "courses"
 LESSON_FILES = {
     "nasa-apod": REPO_ROOT / "web" / "courses" / "02_claw" / "06_nasa_apod.md",
     "daily-financial-briefing": REPO_ROOT
@@ -42,14 +43,19 @@ AGENT_COMMANDS = {
     "agent-skill-status": lab_agents.cmd_agent_skill_status,
 }
 MUTATING_COMMANDS = ("agent-create", "agent-policy-add", "agent-skill-deploy")
-STUB_VALIDATOR = "def validate_apod_payload(payload):\n    return False\n"
 
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, request):
-    """Start every test in safe mode and unable to start a process."""
+    """Start every test without the notebooks' opt-in and unable to start a process."""
     monkeypatch.delenv("ALLOW_MUTATIONS", raising=False)
     monkeypatch.delenv("MUTATION_TARGET", raising=False)
+
+    def no_gate(*args, **kwargs):
+        raise AssertionError(f"a claw command asked the notebooks' opt-in gate: {kwargs}")
+
+    # The commands act when they are run. Only the notebooks ask this gate.
+    monkeypatch.setattr(mutations, "authorize_mutation", no_gate)
     if "run_check" in request.fixturenames:
         return  # these tests run bash, with a stand-in for openshell
 
@@ -70,11 +76,6 @@ def subcommands():
 
 def _args(sandbox: str = "agent", agent: str = "nasa-apod", **extra) -> argparse.Namespace:
     return argparse.Namespace(sandbox=sandbox, agent=agent, **extra)
-
-
-def _authorize(monkeypatch, target: str = "agent") -> None:
-    monkeypatch.setenv("ALLOW_MUTATIONS", "1")
-    monkeypatch.setenv("MUTATION_TARGET", target)
 
 
 def _record(monkeypatch, module, name: str, result) -> list:
@@ -131,7 +132,6 @@ def test_agent_commands_take_a_sandbox_and_a_course_agent(subcommands, command):
         ["agent-create", "agent", "someone-elses-agent"],
         ["agent-create", "agent"],
         ["validate-json", "stock-ticker"],
-        ["check-apod-validator"],
     ],
 )
 def test_bad_arguments_are_usage_errors(subcommands, argv, capsys):
@@ -151,8 +151,6 @@ def test_other_command_arguments(subcommands):
         True,
     )
     assert parser.parse_args(["validate-json", "apod"]).quiet is False
-    grader = parser.parse_args(["check-apod-validator", "apod_validator.py"])
-    assert (grader.func, grader.file) == (lab_agents.cmd_check_apod_validator, "apod_validator.py")
     assert parser.parse_args(["dashboard-url"]).func is lab_agents.cmd_dashboard_url
 
 
@@ -226,6 +224,18 @@ def test_course_agents_point_at_the_checked_in_sources(agent):
     assert frontmatter["name"] == agent.skill_name
 
 
+def test_course_skills_follow_the_rules_the_course_teaches():
+    """What Makes an OpenClaw Agent gives the rules; the next two lessons show these skills."""
+    for agent in lab_agents.COURSE_AGENTS.values():
+        assert lab.skill_errors(agent.skill_dir) == [], agent.skill_name
+
+    # That lesson quotes the NASA skill's description as its good example.
+    nasa = lab_agents.COURSE_AGENTS["nasa-apod"].skill_dir / "SKILL.md"
+    description = yaml.safe_load(nasa.read_text(encoding="utf-8").split("---\n")[1])["description"]
+    lesson = (COURSES_DIR / "02_claw" / "05_what_makes_an_agent.md").read_text(encoding="utf-8")
+    assert f'Good: "{description}"' in " ".join(lesson.split())
+
+
 def test_classify_entries_sorts_matching_missing_and_conflicting():
     expected = lab_agents.BRIEFING_POLICY
     live = _policy_with(
@@ -291,46 +301,11 @@ def test_briefing_entry_needs_one_endpoint_and_the_exact_binaries():
 # ---- agent-create ------------------------------------------------------------
 
 
-def test_agent_create_refuses_in_safe_mode(monkeypatch, capsys):
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main"})
-    created = _record(monkeypatch, platform, "create_and_onboard_agent", (True, "created"))
-
-    assert lab_agents.cmd_agent_create(_args()) == lab_agents.EXIT_SAFE_MODE
-
-    assert created == []
-    output = capsys.readouterr().out
-    assert "SAFE MODE: mutation not executed." in output
-    assert "export MUTATION_TARGET=agent" in output
-    assert "SAFE MODE: nasa-apod was absent and was not created." in output
-
-
-@pytest.mark.parametrize(
-    "environ",
-    [
-        {"ALLOW_MUTATIONS": "1"},
-        {"ALLOW_MUTATIONS": "1", "MUTATION_TARGET": "another-sandbox"},
-        {"ALLOW_MUTATIONS": "yes", "MUTATION_TARGET": "agent"},
-    ],
-)
-def test_agent_create_needs_the_exact_opt_in(monkeypatch, capsys, environ):
-    for name, value in environ.items():
-        monkeypatch.setenv(name, value)
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", set())
-    created = _record(monkeypatch, platform, "create_and_onboard_agent", (True, "created"))
-
-    assert lab_agents.cmd_agent_create(_args()) == lab_agents.EXIT_SAFE_MODE
-    assert created == []
-    capsys.readouterr()
-
-
-def test_agent_create_passes_the_notebook_arguments_when_authorized(monkeypatch, capsys):
-    _authorize(monkeypatch)
-    listed = _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main"})
+def test_agent_create_acts_directly_and_passes_the_notebook_arguments(monkeypatch, capsys):
     created = _record(monkeypatch, platform, "create_and_onboard_agent", (True, "created"))
 
     assert lab_agents.cmd_agent_create(_args()) == 0
 
-    assert listed == [(("agent",), {})]
     soul = (REPO_ROOT / "tracks/04-integrations/souls/nasa-explorer.md").read_text(encoding="utf-8")
     assert created == [
         (
@@ -344,11 +319,10 @@ def test_agent_create_passes_the_notebook_arguments_when_authorized(monkeypatch,
             },
         )
     ]
-    assert "Agent: created" in capsys.readouterr().out
+    assert capsys.readouterr().out == "Agent: created\n"
 
 
-def test_existing_agent_is_verified_without_an_opt_in_and_never_updated(monkeypatch, capsys):
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main", "financial-analyst"})
+def test_an_existing_agent_that_differs_is_never_updated(monkeypatch, capsys):
     created = _record(
         monkeypatch, platform, "create_and_onboard_agent", (False, "identity differs")
     )
@@ -363,14 +337,12 @@ def test_existing_agent_is_verified_without_an_opt_in_and_never_updated(monkeypa
         False,
     )
     output = capsys.readouterr().out
-    assert "SAFE MODE" not in output
-    assert "SAFE SKIP: existing or partial agent state was preserved" in output
+    assert "Agent: identity differs\nNOT READY: the line above gives the reason." in output
 
 
 def test_a_partial_agent_is_reported_with_the_repair_flag_not_a_python_argument(
     monkeypatch, capsys
 ):
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main", "nasa-apod"})
     detail = (
         "agent 'nasa-apod' exists but course configuration differs: identity name; "
         f"existing state preserved. {platform.PARTIAL_AGENT_ADVICE}"
@@ -386,19 +358,7 @@ def test_a_partial_agent_is_reported_with_the_repair_flag_not_a_python_argument(
     assert "with `--repair` added at the end" in output
 
 
-def test_agent_create_repair_needs_the_opt_in_even_though_the_agent_exists(monkeypatch, capsys):
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main", "nasa-apod"})
-    created = _record(monkeypatch, platform, "create_and_onboard_agent", (True, "updated"))
-
-    assert lab_agents.cmd_agent_create(_args(repair=True)) == lab_agents.EXIT_SAFE_MODE
-
-    assert created == []
-    assert "SAFE MODE: nasa-apod was not repaired." in capsys.readouterr().out
-
-
-def test_agent_create_repair_updates_an_existing_agent_when_authorized(monkeypatch, capsys):
-    _authorize(monkeypatch)
-    _record(monkeypatch, platform, "list_openclaw_agent_ids", {"main", "nasa-apod"})
+def test_agent_create_repair_updates_an_existing_agent(monkeypatch, capsys):
     outcome = [(True, "agent 'nasa-apod' identity and SOUL.md updated and verified")]
     created = _record(monkeypatch, platform, "create_and_onboard_agent", lambda *a, **k: outcome[0])
 
@@ -411,7 +371,7 @@ def test_agent_create_repair_updates_an_existing_agent_when_authorized(monkeypat
     assert lab_agents.cmd_agent_create(_args(repair=True)) == 1
     output = capsys.readouterr().out
     assert "NOT READY: the repair did not complete" in output
-    assert "SAFE SKIP" not in output and "--repair" not in output
+    assert "--repair" not in output
 
 
 def test_agent_verify_is_read_only_and_reports_the_helper_verdict(monkeypatch, capsys):
@@ -448,20 +408,20 @@ def test_policy_status_passes_only_when_every_entry_matches(monkeypatch, capsys)
     assert "not the exact course shape" in capsys.readouterr().out
 
 
-def test_policy_add_refuses_in_safe_mode(monkeypatch, capsys):
+def test_policy_add_acts_directly_and_passes_the_notebook_arguments(monkeypatch, capsys):
+    expected = lab_agents.NASA_APOD_POLICY
     _record(monkeypatch, policies, "load_base_policy", _policy_with({}))
-    upserted = _record(monkeypatch, policies, "upsert_network_policies", {})
+    upserted = _record(monkeypatch, policies, "upsert_network_policies", _policy_with(expected))
 
-    assert lab_agents.cmd_agent_policy_add(_args()) == lab_agents.EXIT_SAFE_MODE
+    assert lab_agents.cmd_agent_policy_add(_args()) == 0
 
-    assert upserted == []
-    output = capsys.readouterr().out
-    assert "SAFE MODE: mutation not executed." in output
-    assert "SAFE MODE: missing rules were not added" in output
+    assert upserted == [(("agent", expected), {"timeout": 30, "replace_existing": False})]
+    assert capsys.readouterr().out == (
+        "ADDED: the live policy now holds the course entries: ['nasa_apod']\n"
+    )
 
 
-def test_policy_add_never_touches_a_differing_entry_even_when_authorized(monkeypatch, capsys):
-    _authorize(monkeypatch)
+def test_policy_add_never_touches_a_differing_entry(monkeypatch, capsys):
     superset = copy.deepcopy(lab_agents.NASA_APOD_POLICY)
     superset["nasa_apod"]["endpoints"][0]["rules"][0]["allow"]["path"] = "/**"
     _record(monkeypatch, policies, "load_base_policy", _policy_with(superset))
@@ -470,21 +430,37 @@ def test_policy_add_never_touches_a_differing_entry_even_when_authorized(monkeyp
     assert lab_agents.cmd_agent_policy_add(_args()) == 1
 
     assert upserted == []
-    assert "PRESERVED: existing entries were not changed: ['nasa_apod']" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "NOT READY: these entries exist but differ from the course entries, and were not "
+        "replaced: ['nasa_apod']\n"
+    )
 
 
-def test_policy_add_preserves_matching_entries_without_an_opt_in(monkeypatch, capsys):
+def test_policy_add_adds_nothing_while_another_entry_differs(monkeypatch, capsys):
+    wider = copy.deepcopy(lab_agents.BRIEFING_POLICY["frankfurter"])
+    wider["binaries"].append({"path": "/bin/sh"})
+    _record(monkeypatch, policies, "load_base_policy", _policy_with({"frankfurter": wider}))
+    upserted = _record(monkeypatch, policies, "upsert_network_policies", {})
+
+    # Four entries are missing, but one differing entry stops the whole step.
+    assert lab_agents.cmd_agent_policy_add(_args(agent="financial-analyst")) == 1
+
+    assert upserted == []
+    output = capsys.readouterr().out
+    assert output.startswith("NOT READY: ") and output.endswith(": ['frankfurter']\n")
+
+
+def test_policy_add_leaves_a_complete_policy_alone(monkeypatch, capsys):
     _record(monkeypatch, policies, "load_base_policy", _policy_with(lab_agents.BRIEFING_POLICY))
     upserted = _record(monkeypatch, policies, "upsert_network_policies", {})
 
     assert lab_agents.cmd_agent_policy_add(_args(agent="financial-analyst")) == 0
 
     assert upserted == []
-    assert "PRESERVED" in capsys.readouterr().out
+    assert capsys.readouterr().out.startswith("PRESERVED: ")
 
 
 def test_policy_add_adds_only_the_missing_entries_without_replacement(monkeypatch, capsys):
-    _authorize(monkeypatch)
     expected = lab_agents.BRIEFING_POLICY
     present = {name: expected[name] for name in ("coingecko", "hackernews")}
     _record(monkeypatch, policies, "load_base_policy", _policy_with(present))
@@ -497,21 +473,27 @@ def test_policy_add_adds_only_the_missing_entries_without_replacement(monkeypatc
     assert set(args[1]) == {"frankfurter", "open_meteo", "nager_date"}
     assert all(args[1][name] == expected[name] for name in args[1])
     assert kwargs == {"timeout": 30, "replace_existing": False}
-    assert "ADDED" in capsys.readouterr().out
+    # The verdict lists what the policy now holds, not only what this run added.
+    assert capsys.readouterr().out.startswith("ADDED: ")
 
 
-def test_policy_add_reconciles_a_concurrent_writer(monkeypatch, capsys):
-    _authorize(monkeypatch)
+def test_policy_add_reconciles_an_entry_that_appears_while_it_runs(monkeypatch, capsys):
     reads = [_policy_with({}), _policy_with(lab_agents.NASA_APOD_POLICY)]
     _record(monkeypatch, policies, "load_base_policy", lambda *a, **k: reads.pop(0))
     _record(monkeypatch, policies, "upsert_network_policies", RuntimeError("refusing"))
 
     assert lab_agents.cmd_agent_policy_add(_args()) == 0
-    assert "PRESERVED: another writer added the exact entries" in capsys.readouterr().out
+    assert capsys.readouterr().out.startswith("PRESERVED: ")
+
+    # One that appears and differs is reported the same way as one that was there before.
+    superset = copy.deepcopy(lab_agents.NASA_APOD_POLICY)
+    superset["nasa_apod"]["binaries"].append({"path": "/bin/sh"})
+    reads[:] = [_policy_with({}), _policy_with(superset)]
+    assert lab_agents.cmd_agent_policy_add(_args()) == 1
+    assert capsys.readouterr().out.startswith("NOT READY: these entries exist but differ")
 
 
 def test_policy_add_reports_a_failed_apply(monkeypatch, capsys):
-    _authorize(monkeypatch)
     _record(monkeypatch, policies, "load_base_policy", _policy_with({}))
     _record(monkeypatch, policies, "upsert_network_policies", RuntimeError("openshell failed"))
     with pytest.raises(RuntimeError, match="openshell failed"):
@@ -519,7 +501,7 @@ def test_policy_add_reports_a_failed_apply(monkeypatch, capsys):
 
     # An apply that comes back without the requested shape is not reported as success.
     _record(monkeypatch, policies, "upsert_network_policies", _policy_with({}))
-    with pytest.raises(RuntimeError, match="narrow shape"):
+    with pytest.raises(RuntimeError, match="does not hold the course entries as written"):
         lab_agents.cmd_agent_policy_add(_args())
     capsys.readouterr()
 
@@ -527,29 +509,22 @@ def test_policy_add_reports_a_failed_apply(monkeypatch, capsys):
 # ---- agent-skill-deploy / agent-skill-status ---------------------------------
 
 
-def test_skill_deploy_refuses_in_safe_mode(monkeypatch, capsys):
-    _record(monkeypatch, platform, "verify_openclaw_agent_profile", (True, "matches"))
-    deployed = _record(monkeypatch, platform, "deploy_skill_to_agent", (True, "installed"))
-
-    assert lab_agents.cmd_agent_skill_deploy(_args()) == lab_agents.EXIT_SAFE_MODE
-
-    assert deployed == []
-    assert "SAFE MODE: workspace and global skills were unchanged." in capsys.readouterr().out
-
-
-def test_skill_deploy_skips_an_unverified_agent_even_when_authorized(monkeypatch, capsys):
-    _authorize(monkeypatch)
+@pytest.mark.parametrize("repair", [False, True])
+def test_skill_deploy_skips_an_unverified_agent(monkeypatch, capsys, repair):
     _record(monkeypatch, platform, "verify_openclaw_agent_profile", (False, "not registered"))
     deployed = _record(monkeypatch, platform, "deploy_skill_to_agent", (True, "installed"))
 
-    assert lab_agents.cmd_agent_skill_deploy(_args()) == 1
+    # `--repair` replaces a differing skill. It never deploys to an agent that does not verify.
+    assert lab_agents.cmd_agent_skill_deploy(_args(repair=repair)) == 1
 
     assert deployed == []
-    assert "SAFE SKIP: nasa-apod profile did not match" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "Agent: not registered\n"
+        "NOT READY: no skill was deployed. The line above says what is wrong with the agent.\n"
+    )
 
 
-def test_skill_deploy_passes_the_notebook_arguments_when_authorized(monkeypatch, capsys):
-    _authorize(monkeypatch)
+def test_skill_deploy_acts_directly_and_passes_the_notebook_arguments(monkeypatch, capsys):
     _record(monkeypatch, platform, "verify_openclaw_agent_profile", (True, "matches"))
     outcome = [(True, "installed")]
     deployed = _record(monkeypatch, platform, "deploy_skill_to_agent", lambda *a, **k: outcome[0])
@@ -563,25 +538,23 @@ def test_skill_deploy_passes_the_notebook_arguments_when_authorized(monkeypatch,
         )
     ]
 
-    outcome[0] = (False, "existing skill differs")
+    # Any failure ends here, a conflict or not, so the label does not name one.
+    outcome[0] = (False, "OpenClaw skill install failed (exit=1): unknown agent id")
     assert lab_agents.cmd_agent_skill_deploy(_args(agent="financial-analyst")) == 1
     output = capsys.readouterr().out
-    assert "SAFE SKIP: conflicting workspace skill was preserved" in output
+    lines = output.splitlines()
+    reason = lines.index("OpenClaw skill install failed (exit=1): unknown agent id")
+    label = "NOT READY: the line above gives the reason."
+    assert lines[reason + 1] == label
+    assert "conflicting" not in output and "preserved" not in output
     assert "with `--repair` added at the end" in output
 
 
-def test_skill_deploy_repair_replaces_a_differing_skill_when_authorized(monkeypatch, capsys):
+def test_skill_deploy_repair_replaces_a_differing_skill(monkeypatch, capsys):
     _record(monkeypatch, platform, "verify_openclaw_agent_profile", (True, "matches"))
     outcome = [(True, "installed")]
     deployed = _record(monkeypatch, platform, "deploy_skill_to_agent", lambda *a, **k: outcome[0])
 
-    # A repair replaces workspace content, so it needs the opt-in like any deploy.
-    assert lab_agents.cmd_agent_skill_deploy(_args(repair=True)) == lab_agents.EXIT_SAFE_MODE
-    assert deployed == []
-    plan = capsys.readouterr().out
-    assert "replacing a workspace copy that differs" in plan and "or preserve" not in plan
-
-    _authorize(monkeypatch)
     assert lab_agents.cmd_agent_skill_deploy(_args(repair=True)) == 0
     assert deployed[0][1] == {
         "sandbox": "agent",
@@ -594,7 +567,7 @@ def test_skill_deploy_repair_replaces_a_differing_skill_when_authorized(monkeypa
     assert lab_agents.cmd_agent_skill_deploy(_args(repair=True)) == 1
     output = capsys.readouterr().out
     assert "NOT READY: the repair did not complete" in output
-    assert "SAFE SKIP" not in output
+    assert "--repair" not in output
 
 
 def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
@@ -624,6 +597,8 @@ def test_skill_status_needs_the_canonical_content_and_a_ready_skill(monkeypatch,
 
     assert lab_agents.cmd_agent_skill_status(_args()) == 0
     assert read[0][0] == ("agent", f"{dest_dir}/SKILL.md")
+    # The sandbox gets 5 seconds less than this; a slow read must not read as "not installed".
+    assert read[0][1] == {"timeout": 15}
     assert queried[0][0] == (
         "agent",
         ["openclaw", "skills", "info", "nasa-apod", "--agent", "nasa-apod", "--json"],
@@ -644,8 +619,9 @@ def test_skill_status_needs_the_canonical_content_and_a_ready_skill(monkeypatch,
 # ---- response shapes ---------------------------------------------------------
 
 
-def test_reference_apod_contract_passes_every_exercise_fixture():
-    assert lab_agents.apod_validator_failures(lab_agents.apod_payload_is_usable) == []
+def test_apod_documents_are_judged_usable_or_not():
+    for payload, usable, label in lab_agents.apod_exercise_cases():
+        assert lab_agents.apod_payload_is_usable(payload) is usable, label
 
 
 VALID_SHAPES = {
@@ -705,94 +681,46 @@ def test_validate_json_bounds_the_echo_of_long_documents(monkeypatch, capsys):
     assert lines[-1] == "HACKERNEWS_OK"
 
 
-# ---- NASA response-hardening exercise ----------------------------------------
-
-
-def test_stub_validator_fails_the_valid_fixtures():
-    failures = lab_agents.apod_validator_failures(lambda payload: False)
-    assert [failure.split(":")[0] for failure in failures] == ["valid image", "valid video"]
-
-
-def test_validator_that_raises_or_exits_does_not_pass():
-    def raises(payload):
-        return payload["url"].startswith("https://")
-
-    def exits(payload):
-        raise SystemExit(0)
-
-    assert "non-dictionary payload: raised TypeError" in lab_agents.apod_validator_failures(raises)
-    assert len(lab_agents.apod_validator_failures(exits)) == len(lab_agents.apod_exercise_cases())
-
-
-def _grade(path: Path) -> int:
-    return lab_agents.cmd_check_apod_validator(argparse.Namespace(file=str(path)))
-
-
-def test_grader_accepts_the_lesson_solution_and_rejects_the_lesson_stub(tmp_path, capsys):
-    text = _lesson_text("nasa-apod")
-    (solution,) = _fences(text, "solution")
-    stub = next(block for block in _fences(text, "bash") if "apod_validator.py <<" in block)
-    answer = tmp_path / "apod_validator.py"
-
-    answer.write_text(stub.split("<<'EOF'\n")[1].rsplit("EOF", 1)[0], encoding="utf-8")
-    assert _grade(answer) == 1
-    assert "- valid image" in capsys.readouterr().out
-
-    answer.write_text(solution, encoding="utf-8")
-    assert _grade(answer) == 0
-    assert capsys.readouterr().out.strip() == "NASA_RESPONSE_HARDENING_OK"
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        None,
-        "def validate_apod_payload(payload:\n",
-        "validate_apod_payload = True\n",
-        "def some_other_name(payload):\n    return True\n",
-        "import sys\nsys.exit(0)\n",
-        "raise RuntimeError('boom')\n",
-    ],
-)
-def test_grader_rejects_files_it_cannot_grade(tmp_path, capsys, source):
-    answer = tmp_path / "apod_validator.py"
-    if source is not None:
-        answer.write_text(source, encoding="utf-8")
-
-    assert _grade(answer) == 1
-    assert "NASA_RESPONSE_HARDENING_OK" not in capsys.readouterr().out
-
-
 # ---- the two lessons ---------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("slug", "checks", "agent"),
-    [("nasa-apod", 5, "nasa-apod"), ("daily-financial-briefing", 4, "financial-analyst")],
+    [("nasa-apod", 4, "nasa-apod"), ("daily-financial-briefing", 4, "financial-analyst")],
 )
 def test_lessons_parse_and_keep_mutations_out_of_their_checks(subcommands, slug, checks, agent):
     _, registry = subcommands
     text = _lesson_text(slug)
     lesson = parse_lesson(text, slug)
 
+    # A check only reads: pressing "Check my work" never changes the sandbox.
     assert len(lesson.checks) == checks
     for check in lesson.checks:
-        assert "ALLOW_MUTATIONS" not in check.command
         assert not any(command in check.command for command in MUTATING_COMMANDS)
 
     # Every `claw` command a lesson shows is one this module registers.
     used = set(re.findall(r"\bclaw ([a-z][a-z-]+[a-z])", text))
     assert used and used <= set(registry.choices)
-    # The opt-in sits in front of the one command it authorizes, alone in its cell. It
-    # then covers nothing else, and the cell reports that command's result: with an
-    # `unset` as the last line, a refused or failed step still ended with a green tick.
-    opt_in = 'ALLOW_MUTATIONS=1 MUTATION_TARGET="$CLAW_SANDBOX" claw '
-    # Nothing may follow the command either: a trailing `; unset ...` or `|| true` would
-    # bring the green tick back, and a trailing `--repair` would overwrite existing state.
-    authorized = [block.strip() for block in _fences(text, "bash") if "ALLOW_MUTATIONS" in block]
-    assert authorized == [
-        f'{opt_in}{command} "$CLAW_SANDBOX" {agent}' for command in MUTATING_COMMANDS
+    # Each command that changes the sandbox is run once, alone in its cell and with nothing
+    # around it. The cell then reports that command's result: a trailing `|| true` would
+    # turn a failed step into a green tick, and a trailing `--repair` would overwrite
+    # existing state.
+    changing = [
+        block.strip()
+        for block in _fences(text, "bash")
+        if any(command in block for command in MUTATING_COMMANDS)
     ]
+    assert changing == [f'claw {command} "$CLAW_SANDBOX" {agent}' for command in MUTATING_COMMANDS]
+
+
+def test_no_lesson_mentions_the_notebooks_opt_in():
+    """Cells, checks, and prose alike: a lesson step acts when it is run."""
+    lessons = sorted(COURSES_DIR.glob("*/*.md"))
+    assert lessons
+    for path in lessons:
+        text = path.read_text(encoding="utf-8")
+        for name in ("ALLOW_MUTATIONS", "MUTATION_TARGET", "SAFE MODE", "SAFE SKIP"):
+            assert name not in text, f"{path.name} mentions {name}"
 
 
 @pytest.mark.parametrize("slug", sorted(LESSON_FILES))

@@ -100,7 +100,7 @@ name: TAVILY_API_KEY
 label: Tavily API key (optional)
 placeholder: tvly-...
 optional: true
-hint: Free at app.tavily.com. Like the NVIDIA key, it stays in memory for this browser session only.
+hint: Free at app.tavily.com. Like the NVIDIA key, it stays in the site's memory for this browser until the site restarts.
 ```
 
 ## 3. Write the search tool
@@ -114,7 +114,7 @@ def web_search(query):
     key = os.environ.get("TAVILY_API_KEY")
     response = httpx.post(
         "https://api.tavily.com/search",
-        headers={"Authorization": f"Bearer {key}"} if key else {},
+        headers={"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"},
         json={"query": query, "max_results": 3},
         timeout=30,
     )
@@ -190,11 +190,13 @@ wrong. What it gives you is an answer you can check.
 ```check
 task: "`web_search` is a registered tool, and the model used it to answer."
 python: |
+  assert "TOOLS" in globals() and "request" in globals(), "Run every cell from the top, in order."
   assert set(TOOLS) >= {"get_time", "calculate", "web_search"}, f"TOOLS is missing a tool: {sorted(TOOLS)}"
   assert "web_search" in SYSTEM_PROMPT, "Describe web_search in SYSTEM_PROMPT."
   assert request and request["tool"] == "web_search", f"The model did not ask for web_search: {request!r}"
-  assert any(m["content"].startswith("Tool result:") for m in messages), "Run the cell that hands the result back to the model."
-  assert isinstance(answer, str) and answer.strip(), "Run the cell that produces `answer`."
+  assert any(m["content"].startswith("Tool result:") for m in globals().get("messages", [])), "Run the cell that hands the result back to the model."
+  assert isinstance(globals().get("answer"), str) and answer.strip(), "Run the cell that produces `answer`."
+  assert parse_tool_request(answer) is None, "The model asked for another tool instead of answering. Run the last two cells in section 4 again."
 hint: "Run the cells in section 4 in order. If the search itself fails, add a Tavily key in section 2."
 success: "The model answered from live search results instead of its training data."
 ```

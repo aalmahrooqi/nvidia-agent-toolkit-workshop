@@ -538,7 +538,8 @@ def upsert_network_policies(
             if not replace_existing:
                 raise RuntimeError(
                     f"Refusing to replace existing network policy {name!r}; "
-                    "preserve it or pass replace_existing=True after operator review."
+                    "use another entry name, or remove it first with "
+                    f"`openshell policy update {sandbox} --remove-rule {name} --wait`."
                 )
             replacing = True
         network[name] = copy.deepcopy(entry)

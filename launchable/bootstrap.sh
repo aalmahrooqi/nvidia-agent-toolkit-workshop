@@ -7,7 +7,7 @@
 # A fresh Brev VM has Python, CUDA, and Docker, but not the course's other
 # prerequisites. This script closes that gap and then hands over to setup.sh:
 #   1. picks the login user and puts the course checkout in that user's home
-#   2. installs uv and the pinned Node.js release if they are missing
+#   2. installs the pinned uv and Node.js releases if they are missing
 #   3. prepares the host for NemoClaw: closes a home directory that other users
 #      can write to, and keeps the login user's services running with nobody
 #      logged in (the OpenShell gateway is one of them)
@@ -33,7 +33,7 @@
 #
 # Environment:
 #   NVIDIA_API_KEY      Optional. Supply it as a launch parameter to install at
-#                       launch; leave it out and learners run `claw setup`.
+#                       launch; leave it out and learners install in the Setup lesson.
 #   CLAW_REPO_URL       Git URL of the course. When set, the course is installed from it
 #                       into CLAW_COURSE_DIR, even if this script runs from another copy.
 #   CLAW_USER           Login user to install for when started as root (default: ubuntu).
@@ -104,7 +104,7 @@ printf '    user: %s\n    directory: %s\n    script checkout: %s\n    NVIDIA_API
 # Started as root: install for the login user instead, then stop.
 # --------------------------------------------------------------------------
 # NemoClaw, uv, and Node.js install under the invoking user's home. Installing
-# them for root would leave the user who opens JupyterLab without any of them.
+# them for root would leave the user who runs the workshop site without any of them.
 if [[ "${EUID}" -eq 0 ]]; then
   target_user="${CLAW_USER:-ubuntu}"
   id "${target_user}" >/dev/null 2>&1 ||
@@ -229,6 +229,7 @@ web_behind_login=0
 choose_web_host() {
   if [[ -n "${CLAW_WEB_HOST:-}" ]]; then
     web_host="${CLAW_WEB_HOST}"
+    ok "using the addresses in CLAW_WEB_HOST"
     return
   fi
   local interface="${CLAW_WEB_INTERFACE:-wt0}" private_address="" attempt
@@ -250,6 +251,7 @@ choose_web_host() {
   if [[ -n "${private_address}" ]]; then
     web_host="127.0.0.1,${private_address}"
     web_behind_login=1
+    ok "loopback and ${private_address}, the address on the ${interface} interface"
   else
     web_host="127.0.0.1"
     printf '    NOTE: no address on the %s interface, so the site listens on loopback only and a\n' "${interface}"
@@ -259,6 +261,7 @@ choose_web_host() {
 }
 
 start_web() {
+  step "Choosing the addresses the workshop site listens on"
   choose_web_host
   step "Starting the workshop site on ${web_host}, port ${web_port}"
 
@@ -345,7 +348,8 @@ if ! command -v ssh >/dev/null 2>&1; then
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
+  # The uv release pinned in versions.yaml (tooling.uv.pinned). A test keeps the two equal.
+  curl -LsSf https://astral.sh/uv/0.11.28/install.sh | sh
   export PATH="${HOME}/.local/bin:${PATH}"
 fi
 ok "uv $(uv --version | awk '{ print $2 }')"
@@ -474,13 +478,21 @@ if [[ "${NEMOCLAW_DISABLE_TELEMETRY:-}" == "1" ]]; then
 fi
 
 if [[ -n "${NVIDIA_API_KEY:-}" ]]; then
-  # A failed install must not leave the instance without the site: its Setup lesson
-  # shows what went wrong and can run setup again.
-  ./setup.sh ||
+  # A failed install must not leave the instance without the site. The output goes to
+  # the log `claw setup` reads, so the Setup lesson can show how a failed install ended
+  # and run setup again; it is copied here when setup ends. It is written straight to
+  # the file, as the page's own `claw setup` does. Through a pipe, this script would
+  # wait for anything the installer leaves holding it open. setup.sh never prints the key.
+  step "Running setup.sh (to follow it: tail -f ~/claw-setup.log)"
+  setup_failed=0
+  ./setup.sh >"${HOME}/claw-setup.log" 2>&1 || setup_failed=1
+  cat "${HOME}/claw-setup.log" || true
+  if [[ "${setup_failed}" == "1" ]]; then
     printf '\nWARNING: setup.sh failed. The workshop site still starts; run setup again from its Setup lesson.\n' >&2
+  fi
 else
   step "No NVIDIA_API_KEY supplied; leaving the NemoClaw install to the learner"
-  ok "the workshop site's Setup lesson asks for a key and runs setup.sh"
+  ok "learners install the stack in the workshop site's Setup lesson"
 fi
 
 # --------------------------------------------------------------------------
@@ -488,7 +500,7 @@ fi
 # --------------------------------------------------------------------------
 # Onboarding runs the `agent` sandbox from the first image, and OpenShell starts every
 # sandbox a lesson creates with `claw sandbox-create` from the second. Each is more than
-# a gigabyte to download, and `claw sandbox-create` gives up after three minutes. Fetch
+# a gigabyte to download, and `claw sandbox-create` waits six minutes at most. Fetch
 # both now, in the background and detached like the site, so the pull outlives this
 # script. Neither needs a key. A pull that fails costs only the time it would have
 # saved: onboarding and OpenShell fetch whatever is missing.
@@ -574,7 +586,8 @@ cat <<EOF
 Open the workshop site through the instance's HTTP port ${web_port} link. Brev asks you to
 sign in; the site itself asks for nothing.
 
-If no API key was supplied at launch, the site's lessons ask for one.
+Course 1 asks for an NVIDIA API key in its first lesson either way. If no key was supplied
+at launch, Course 2's Setup lesson needs that key too.
 
 After an instance restart, bring the site back with:
 

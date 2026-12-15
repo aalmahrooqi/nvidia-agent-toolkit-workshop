@@ -1,1 +1,1 @@
-"""Browser-based delivery of the course: lessons beside a live shell."""
+"""Browser-based delivery of the courses: lessons with runnable cells and graded checks."""

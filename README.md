@@ -10,10 +10,10 @@ a notebook. The first builds an AI agent from scratch in plain Python. The secon
 half-day course on [NemoClaw](https://docs.nvidia.com/nemoclaw/latest/),
 [OpenShell](https://docs.nvidia.com/openshell/), and [OpenClaw](https://docs.openclaw.ai/). It
 opens by showing where the agent from the first course sits among those three, then takes
-you from the architecture to a policy-constrained agent that calls real APIs.
+you from the install to a policy-constrained agent that calls real APIs.
 
-This is a distillation of the full `claw-training-assets` course (47 notebooks, about 18 hours).
-It follows one path: hosted NVIDIA Endpoints inference, with OpenClaw as the agent.
+Course 2 is a distillation of the full `claw-training-assets` course (47 notebooks, about 18
+hours). It follows one path: hosted NVIDIA Endpoints inference, with OpenClaw as the agent.
 
 ## The Stack
 
@@ -36,31 +36,41 @@ The managed course unit is NemoClaw `v0.0.145`, OpenShell `0.0.116`, and OpenCla
 ## Course Map
 
 Course 1, *Agents from Scratch*, is eight lessons under
-[`web/courses/01_agents/`](web/courses/01_agents/). Course 2 is eight lessons under
+[`web/courses/01_agents/`](web/courses/01_agents/). Course 2,
+*Run Agents Safely with NVIDIA Agent Toolkit*, is seven lessons under
 [`web/courses/02_claw/`](web/courses/02_claw/):
 
 | Lesson | What you do | Time |
 |---|---|---|
-| 1. From Your Agent to an Agent Harness | Name what you built in Course 1, see what a full-size harness adds, and place OpenShell and NemoClaw around it | 20m |
-| 2. Set Up Your Environment | Install the pinned stack, create the `agent` sandbox, prove first inference | 10m |
-| 3. Architecture of the Managed Stack | Learn what each layer owns, then trace the gateway, sandbox, trust boundaries, and inference path | 30m |
-| 4. What Is OpenShell? | Drive the sandbox runtime from its CLI | 30m |
-| 5. Sandbox Policies | Write a filesystem, process, and network policy, then prove each domain | 55m |
-| 6. NemoClaw with OpenClaw | Inspect the managed deployment across its three control planes | 45m |
-| 7. NASA APOD | Review, permit, and deploy your first API-backed skill | 25m |
-| 8. Daily Financial Briefing | Build a multi-API agent with a custom persona | 40m |
+| 1. From Your Agent to an Agent Harness | Name what you built in Course 1, see the ready-made harnesses NemoClaw can install, and place OpenShell and NemoClaw around it | 10m |
+| 2. Set Up Your Environment | Install the pinned stack, answer NemoClaw's onboarding wizard to create the `agent` sandbox, prove first inference | 20m |
+| 3. What Is OpenShell? | Drive the sandbox runtime from its CLI | 20m |
+| 4. Sandbox Policies | Write a filesystem, process, and network policy, then prove each domain | 45m |
+| 5. What Makes an OpenClaw Agent: SOUL.md, Skills, and Memory | Change the agent's persona, repair and install a skill, and put a fact in its memory | 35m |
+| 6. Build an Agent: NASA APOD | Build a second agent from a persona, one skill, and one network rule | 30m |
+| 7. Build Another: Daily Financial Briefing | Build another from the same parts, with five APIs and five rules | 20m |
 
-Run them in order: each one assumes the one before it.
+Run them in order: each one assumes the one before it. Lessons 1 to 4 build the sandbox,
+lesson 5 opens the agent inside it, and lessons 6 and 7 build two more agents from the
+parts lesson 5 teaches.
 
 ## Quick Start
 
+```bash
+git clone <this-repo-url> claw-training-distilled
+cd claw-training-distilled
+```
+
 ### Prerequisites
+
+Course 1 needs only uv and an NVIDIA API key. The first lesson of Course 2 needs only uv.
+Everything else below is for the rest of Course 2.
 
 - Linux (Ubuntu 24.04 is the validated distro, including a Brev instance) or Apple Silicon macOS
 - A running Docker Engine, Docker Desktop, or Colima
 - Node.js 22.19 or newer
-- [uv](https://docs.astral.sh/uv/), `git`, and `strings` (the `binutils` package on Ubuntu, the
-  Xcode Command Line Tools on macOS)
+- [uv](https://docs.astral.sh/uv/), `curl`, `git`, and `strings` (the `binutils` package on
+  Ubuntu, the Xcode Command Line Tools on macOS)
 - An NVIDIA API key (`nvapi-...`)
 - A host with no other NemoClaw release, and no other NemoClaw sandboxes, on it
 - Network access to `ghcr.io` (the sandbox image), `github.com`, and `registry.npmjs.org`
@@ -75,12 +85,9 @@ a Node.js installed under your home directory (for example with nvm). On Linux, 
 outside your home needs nothing from you: the installer switches npm to `~/.npm-global` by
 itself.
 
-### Run setup first
+### Run setup from a terminal (optional)
 
 ```bash
-git clone <this-repo-url> claw-training-distilled
-cd claw-training-distilled
-
 export NVIDIA_API_KEY=nvapi-...     # or copy .env.example to .env and fill it in
 ./setup.sh
 ```
@@ -114,7 +121,7 @@ uv run python -m web.server --dev
 | Course | What it covers | Cells |
 |---|---|---|
 | 1. Agents from Scratch | Build an agent in plain Python, one piece at a time: a bare model call, memory, tools, web search, the agent loop, guardrails, and why an agent needs a sandbox | Python, sharing one kernel per lesson |
-| 2. Run Agents Safely with NVIDIA Agent Toolkit | Connect the agent from Course 1 to the products that run one in production, then install NemoClaw, write sandbox policy, and run a policy-constrained agent | Shell commands, each run as its own cell; the opening lesson uses Python cells |
+| 2. Run Agents Safely with NVIDIA Agent Toolkit | Connect the agent from Course 1 to the products that run one in production, then install NemoClaw, put a sandbox around an agent, learn what the agent is made of (SOUL.md, skills, memory), and build two | Shell commands, each run as its own cell; the opening lesson uses Python cells |
 
 - **Lessons** are Markdown files under [`web/courses/`](web/courses/), one folder per course.
   A `bash` block is a shell cell. In a lesson with `kernel: python`, a `python` block is a
@@ -122,30 +129,42 @@ uv run python -m web.server --dev
   graded check whose grading code stays on the server. A `key` block is a field for an API
   key. A `solution` block renders collapsed. An `agent-map` block draws the agent as it is
   built up through Course 1, and a `stack-map` block draws where that agent sits in the
-  NemoClaw stack. Both courses set `shell: false` in their
-  `course.yaml`, so every step is a cell; without it a course gets a live terminal beside
-  the lesson, and `terminal` blocks type interactive commands into it.
-- **API keys** entered in the page are held in server memory for that browser session only.
-  They are never written to disk or sent back. They reach that session's Python cells,
+  NemoClaw stack. Every step in both courses is a cell, except the install step of Course 2's
+  Setup lesson, which is a `terminal` block.
+  Course 1 sets `shell: false` in its `course.yaml` and has no terminal. Course 2 sets
+  `shell: true`: each page has an optional terminal in a drawer at the bottom, closed until
+  the learner opens it, and a `terminal` block types its command there. The drawer's
+  top edge can be dragged, or moved with the arrow keys, to change the terminal's height.
+- **Course 2 lessons share one layout.** Every lesson has the same `##` headings in the same
+  order: What you will do, an optional Before you start, numbered steps, What you have, and
+  Next.
+- **API keys** entered in the page are kept in server memory for that browser until the site
+  restarts. They are never written to disk or sent back. They reach that browser's Python cells,
   unless the lesson's front matter narrows them with `keys` (`keys: []` gives none), and
   shell cells only on a lesson that lists them under `keys`. Course 1
   needs an NVIDIA API key; a Tavily key is optional.
-- **Course 2 setup happens in the page.** Its Setup lesson takes the NVIDIA API key in a key
-  field and runs `setup.sh` from a cell, so running `./setup.sh` beforehand is optional. That
-  lesson is the only one whose shell cells receive the key.
+- **Course 2 setup happens in the page.** Its Setup lesson runs NemoClaw's installer in the
+  page's terminal, and the learner answers its onboarding wizard there. The lesson also keeps
+  a key field and a cell that runs `setup.sh` with no questions, so running `./setup.sh`
+  beforehand is optional. That lesson is the only one whose shell cells receive the key.
 - **Shell cells** in Course 2 run in `lab/`, a scratch folder for the files learners write.
   **`claw`** ([`web/lab.py`](web/lab.py)) is a small helper on their PATH.
 - **The server** is one Python process with no build step. It runs code on the host, so it
   binds to loopback and refuses any other address unless `CLAW_WEB_TOKEN` is set or the
   address is a private one behind a login (`--behind-login`, which the Brev Launchable uses).
+  With neither, it answers only when the page is opened as `localhost`, `127.0.0.1`, or
+  `[::1]`. Under any other host name, such as one a reverse proxy or tunnel passes through,
+  every page gets `403: Forbidden` until you set `CLAW_WEB_TOKEN`.
 
 ### Notebooks
 
-The Jupyter notebooks in `tracks/` are what the Course 2 lessons were converted from. They
-have **not** been ported to NemoClaw v0.0.145: they still prove inference through
+The Jupyter notebooks in `tracks/` are what most of the Course 2 lessons were converted
+from. They have **not** been ported to NemoClaw v0.0.145: they still prove inference through
 `inference.local` and attach NemoClaw's provider to a lab sandbox, neither of which works on
-this release. Use the site. The policy files and skills under `tracks/` are still the ones the
-lessons use.
+this release. The lessons have also been shortened, one has been replaced, and one has been removed since the
+conversion, so the notebooks no longer match the site step for step
+([What Changed From the Full Course](#what-changed-from-the-full-course)). Use the site. The
+policy files, skills, and personas under `tracks/` are still the ones the lessons use.
 
 ### Deploy as a Brev Launchable
 
@@ -162,27 +181,49 @@ was supplied at launch, starts fetching the sandbox images, and starts the works
 |---|---|
 | From Your Agent to an Agent Harness | New in this repository; not taken from the full course |
 | `setup.sh` | Replaces the Module 2 onboarding notebooks for one platform path |
-| Architecture of the Managed Stack | Module 1's Concepts and Architecture notebooks, merged into one reading lesson with the repeated prose removed |
-| What Is OpenShell? | Module 4, with prose repeated elsewhere in the course removed; every cell and check kept |
-| Sandbox Policies | Module 4's filesystem, network, process, and inference policy notebooks, merged; prose repeated elsewhere in the course removed, every cell and check kept |
-| NemoClaw with OpenClaw | Module 5's three OpenClaw-branch notebooks, merged; prose repeated elsewhere in the course removed, every cell and check kept |
-| NASA APOD, Daily Financial Briefing | Module 6, with prose repeated elsewhere in the course removed; every cell and check kept |
+| What Is OpenShell? | Module 4's notebook, shortened to 8 cells and 3 checks. Left out: the `cli-demo` sandbox the notebook creates and deletes, the cells that print help text, and most of the reference prose |
+| Sandbox Policies | Module 4's filesystem, network, process, and inference policy notebooks, merged into one lesson of 22 cells and 8 checks. Left out: cells that showed what the cell or check beside them already shows |
+| What Makes an OpenClaw Agent: SOUL.md, Skills, and Memory | New in this repository. It replaces *NemoClaw with OpenClaw*, the lesson made from Module 5's three OpenClaw-branch notebooks, and keeps three of that lesson's steps: the first message to the agent, the workspace listing, and the skill list. `nemoclaw status` moved to Set Up Your Environment. The rest repeated Setup, What Is OpenShell?, and Sandbox Policies |
+| Build an Agent: NASA APOD | Module 6's NASA APOD notebook, rebuilt around the three parts the agent is made from, at 12 cells and 4 checks. Left out: the response-validator exercise and two direct API probes |
+| Build Another: Daily Financial Briefing | Module 6's briefing notebook at about half the length, 7 cells and 4 checks. One API probe is a cell, and the check still runs all five. Left out: the two sample briefings and the scheduling walk-through |
 
-Two things differ in substance, not just in packaging:
+These differ in substance, not just in packaging:
 
+- **What Makes an OpenClaw Agent is not in the source notebooks.** It teaches the agent's own
+  files (`SOUL.md`, skills, and the memory files) on `main`, the agent the sandbox came with,
+  and it is where the learner first talks to the agent. Its exercise is to repair a skill,
+  graded by `claw check-skill`. The lesson it replaced inspected the deployment layer by
+  layer.
+- **What Is OpenShell? creates no sandbox.** The source notebook creates and deletes a
+  `cli-demo` sandbox. On the site, the first sandbox a learner creates is `policy-lab`, in
+  Sandbox Policies.
 - **Sandbox Policies uses one lab sandbox for policy.** The four source notebooks each created
   their own preview sandbox. The merged lesson writes one policy, creates a single `policy-lab`
   sandbox from it, and proves the filesystem, process, and network rules there. The credential
   proof runs against the managed `agent` sandbox, because only NemoClaw's own sandbox has the
   NVIDIA provider attached.
-- **Not carried over:** the Hermes and Deep Agents Code branches, the harness comparison module,
+- **NASA APOD and Daily Financial Briefing act when run.** The source notebooks ask for an
+  opt-in (`ALLOW_MUTATIONS`, `MUTATION_TARGET`) before they change the sandbox. The lesson
+  cells do not; they still never overwrite an agent, skill, or policy entry that exists,
+  unless you add `--repair` to the agent or skill cell.
+- **NASA APOD has no response-validator exercise.** The source notebook has the learner write
+  a Python validator for the API response. The lesson does not, because the agent never runs
+  that code. The lesson's own requests are still checked by `claw validate-json apod`.
+- **The two skills and two personas are shorter than in the full course.** Each skill's
+  `description` is one line of under 160 characters, and each persona keeps its voice and
+  its limits: the task steps it repeated are in the skill. These are the rules lesson 5
+  teaches. The files are under `tracks/04-integrations/`, and the notebooks read the same
+  ones. An agent built from the earlier files no longer matches: rerun its agent cell and
+  then its skill cell with `--repair` added.
+- **Not carried over:** Module 1's Concepts and Architecture notebooks, the Hermes and Deep
+  Agents Code branches, the harness comparison module,
   the OpenShell deep dives, the Infrastructure Evidence Monitor, and production operations.
 
 ## Repository Structure
 
 ```
 claw-training-distilled/
-├── setup.sh                 # Run first: install, onboard, first inference
+├── setup.sh                 # Install, onboard, first inference (also run by the Setup lesson)
 ├── launchable/              # Brev Launchable setup script and builder settings
 ├── web/                     # Workshop site: Markdown lessons, runnable cells, graded checks
 ├── tracks/                  # Policy files and skills the lessons use, plus the source notebooks
@@ -222,10 +263,13 @@ Notebook conventions are in [`docs/STYLE_GUIDE.md`](docs/STYLE_GUIDE.md). Start 
 The test suite passes, including `setup.sh` run end to end against stand-ins for the
 installer, `nemoclaw`, and `openshell`. The move to NemoClaw v0.0.145 was made from the
 upstream source and documentation: **`setup.sh` and the Course 2 lessons have not yet been
-run against a live v0.0.145 sandbox.** Run the course once on a fresh host, and do one test
-Launchable deploy, before delivering it. [`docs/UPSTREAM_STATUS.md`](docs/UPSTREAM_STATUS.md)
+run against a live v0.0.145 sandbox.** That includes every cell of What Makes an OpenClaw
+Agent, which was written from the pinned sources. Run the course once on a fresh host, and
+do one test Launchable deploy, before delivering it. [`docs/UPSTREAM_STATUS.md`](docs/UPSTREAM_STATUS.md)
 lists what changed in this release and what the course does about it.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) for details.
+Apache-2.0. See [LICENSE](LICENSE) for details. The NVIDIA Sans font files in
+[`web/static/fonts/`](web/static/fonts/) are not covered by that license; see the
+[NOTICE](web/static/fonts/NOTICE.txt) beside them.

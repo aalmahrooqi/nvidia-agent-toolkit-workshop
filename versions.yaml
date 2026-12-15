@@ -132,9 +132,9 @@ runtime:
   python:
     pinned: "3.13"
     min: "3.12"
-    source_url: "https://pypi.org/project/nvidia-nat/1.8.0/"
+    source_url: "https://docs.python.org/3.13/"
     verified_date: "2026-07-10"
-    notes: "Notebook runtime. Keep requires-python <3.14 because nvidia-nat 1.8.0 requires Python below 3.14."
+    notes: "Notebook runtime. requires-python stays >=3.12,<3.14, the range the full course uses."
 
 cli_tools:
   nemoclaw:
@@ -246,26 +246,9 @@ python:
     source_url: "https://github.com/astral-sh/ruff/releases/tag/0.15.21"
     verified_date: "2026-07-10"
     notes: "Python linting and formatting tool; pre-commit uses the same release."
-  nvidia_nat:
-    pinned: "1.8.0"
-    min: "1.8.0"
-    source_url: "https://pypi.org/project/nvidia-nat/1.8.0/"
-    verified_date: "2026-07-10"
-    notes: "Optional direct-OpenShell lab dependency; requires Python <3.14."
 
-javascript:
-  playwright:
-    pinned: "1.61.1"
-    min: "1.61.1"
-    source_url: "https://www.npmjs.com/package/@playwright/test/v/1.61.1"
-    verified_date: "2026-07-10"
-    notes: "Browser-based rendering and course smoke tests; package.json and package-lock.json must match."
-  glob:
-    pinned: "13.0.6"
-    min: "13.0.6"
-    source_url: "https://www.npmjs.com/package/glob/v/13.0.6"
-    verified_date: "2026-07-10"
-    notes: "Notebook inventory expansion used by the Playwright smoke suite."
+# No package.json here, so no JavaScript packages to pin. The schema requires the key.
+javascript: {}
 
 tooling:
   uv:

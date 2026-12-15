@@ -142,6 +142,15 @@ def test_setup_script_reads_pins_that_exist():
         assert value, dotted
 
 
+def test_bootstrap_installs_the_uv_release_that_versions_yaml_pins():
+    versions = yaml.safe_load((REPO_ROOT / "versions.yaml").read_text(encoding="utf-8"))
+    script = (REPO_ROOT / "launchable" / "bootstrap.sh").read_text(encoding="utf-8")
+    # One installer address, with the release in it. Without one, the address installs
+    # whatever uv is current on launch day.
+    releases = re.findall(r"https://astral\.sh/uv/(?:([^/\s]+)/)?install\.sh", script)
+    assert releases == [versions["tooling"]["uv"]["pinned"]]
+
+
 def test_bootstrap_serves_the_site_on_the_private_network_only():
     script = (REPO_ROOT / "launchable" / "bootstrap.sh").read_text(encoding="utf-8")
     choose = script[script.index("choose_web_host() {") : script.index("start_web() {")]
@@ -163,7 +172,8 @@ def test_bootstrap_prepares_the_host_before_setup_and_fetches_images_after():
     before_modes, full_run = script.split('case "${1:-}" in')
     home = full_run.index('chmod go-w "${home_dir}"')
     linger = full_run.index("loginctl enable-linger")
-    setup = full_run.index("./setup.sh ||")
+    # The output goes to the log that `claw setup` reads, with no pipe to wait on.
+    setup = full_run.index('./setup.sh >"${HOME}/claw-setup.log" 2>&1 ||')
     pull = full_run.index("\n  prepull_images\n")
     site = full_run.index("\n  start_web\n")
     # setup.sh may run at launch. The installer it starts needs the closed home

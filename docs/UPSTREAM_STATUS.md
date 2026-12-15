@@ -12,8 +12,10 @@ course runtime from newer releases that are useful only as standalone context.
 The machine-readable source of truth is `versions.yaml`.
 
 Every statement on this page was read from the upstream source and documentation
-at these versions. Nothing here has been run: `setup.sh` and the Course 2 lessons
-have not been executed against a live v0.0.145 sandbox.
+at these versions, except the two observations under
+[Lesson data sources](#lesson-data-sources), which come from live requests. Apart
+from those, nothing here has been run: `setup.sh` and the Course 2 lessons have
+not been executed against a live v0.0.145 sandbox.
 
 ## Managed course compatibility matrix
 
@@ -136,9 +138,7 @@ tags are now semver; the managed pin still corresponds to a calendar tag.
 - In OpenClaw `2026.10.5` the `openclaw skills` subcommands need `--agent <id>`
   once more than one agent exists, and skills are found in seven tiers instead
   of six.
-- Python remains `>=3.12,<3.14` because
-  [`nvidia-nat` 1.8.0](https://pypi.org/project/nvidia-nat/1.8.0/) requires Python
-  below 3.14.
+- Python remains `>=3.12,<3.14`, the range the full course uses.
 
 ## Retired course patterns
 
@@ -160,6 +160,27 @@ tags are now semver; the managed pin still corresponds to a calendar tag.
   taxonomy. Teach policy tiers (`restricted`, `balanced`, `open`, `personal`)
   and then show the concrete service presets each tier selects.
 
+## Lesson data sources
+
+Two of the five public APIs that Daily Financial Briefing calls have moved since the
+lesson was written. Both observations were made on 2026-11-22 with plain requests
+from a workstation, not from inside a sandbox. The lesson's endpoints are unchanged.
+
+- Nager.Date: `https://date.nager.at/` now answers HTTP 301 to
+  `https://nagerholidays.com/` (Nager.Holidays), whose
+  [API page](https://nagerholidays.com/api) documents
+  `GET /api/v4/Holidays/{CountryCode}/{Year}` on the new host. The endpoint the
+  lesson calls, `https://date.nager.at/api/v3/NextPublicHolidays/US`, still
+  answered HTTP 200 with the list of holidays. The lesson's requests to it do
+  not follow redirects and the policy entry allows only `date.nager.at`, so they
+  would fail if that path were ever redirected like the home page.
+- Frankfurter: `https://api.frankfurter.dev/v1/latest` still answered HTTP 200
+  with the four rates the lesson reads. The response carries the header
+  `deprecation: @1779103800` (18 May 2026) and names
+  `https://api.frankfurter.dev/v2/rates` as the successor version.
+  [frankfurter.dev](https://frankfurter.dev/) says v1 "is deprecated in favor of
+  v2, but remains available indefinitely".
+
 ## Toolchain sources
 
 - [uv 0.11.28](https://github.com/astral-sh/uv/releases/tag/0.11.28)
@@ -168,6 +189,4 @@ tags are now semver; the managed pin still corresponds to a calendar tag.
 - [ipykernel 7.3.0](https://pypi.org/project/ipykernel/7.3.0/)
 - [pytest 9.1.1](https://pypi.org/project/pytest/9.1.1/)
 - [Ruff 0.15.21](https://github.com/astral-sh/ruff/releases/tag/0.15.21)
-- [Playwright 1.61.1](https://www.npmjs.com/package/@playwright/test/v/1.61.1)
-- [glob 13.0.6](https://www.npmjs.com/package/glob/v/13.0.6)
 - [pre-commit-hooks v6.0.0](https://github.com/pre-commit/pre-commit-hooks/releases/tag/v6.0.0)

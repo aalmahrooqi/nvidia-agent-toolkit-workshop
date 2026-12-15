@@ -26,7 +26,7 @@
 
     {% for number, course in enumerate(courses, start=1) %}
     <section class="course">
-      <p class="eyebrow">Course {{ number }} · {{ len(course.lessons) }} lessons · about {{ course.minutes // 60 }}h {{ course.minutes % 60 }}m</p>
+      <p class="eyebrow">Course {{ number }} · {{ len(course.lessons) }} lessons · about {{ course.minutes // 60 }}h{% if course.minutes % 60 %} {{ course.minutes % 60 }}m{% end %}</p>
       <h2>{{ course.title }}</h2>
       {% if course.summary %}<p>{{ course.summary }}</p>{% end %}
       <div class="course-progress" data-lessons="{{ json_encode([[item.slug, [check.id for check in item.checks]] for item in course.lessons]) }}">

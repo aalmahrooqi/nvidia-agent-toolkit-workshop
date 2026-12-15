@@ -7,7 +7,7 @@ kernel: python
 
 A chatbot that makes a mistake gives you a wrong sentence. An agent that makes a mistake
 keeps going. In this lesson you break your agent on purpose, in the three ways agents usually
-break, and make it survive each one.
+break, and add the **guardrails** that let it survive each one.
 
 ```agent-map
 step: guardrails
@@ -22,8 +22,8 @@ step: guardrails
 ## Setup
 
 The agent from the last lesson, with one change: `run_agent` now takes the model function as
-an argument. That lets you swap in a fake model that misbehaves on cue, so you can study a
-failure without waiting for a real model to produce it.
+an argument. That lets you swap in a stand-in model that misbehaves on cue, so you can study
+a failure without waiting for a real model to produce it.
 
 ```python
 import json
@@ -72,7 +72,7 @@ def web_search(query):
     key = os.environ.get("TAVILY_API_KEY")
     response = httpx.post(
         "https://api.tavily.com/search",
-        headers={"Authorization": f"Bearer {key}"} if key else {},
+        headers={"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"},
         json={"query": query, "max_results": 3},
         timeout=30,
     )
@@ -141,7 +141,7 @@ def run_agent(question, max_steps=6, model=call_model):
 ## 1. Failure one: a tool that does not exist
 
 Models sometimes ask for a tool you never gave them, usually one with a plausible name. Here
-is a fake model that always does exactly that:
+is a stand-in model that always does exactly that:
 
 ```python
 def confused_model(messages):
@@ -178,7 +178,7 @@ def run_tool(request):
     """Run the requested tool. Problems come back as text, never as exceptions."""
     name = request.get("tool")
     args = request.get("args") or {}
-    if name not in TOOLS:
+    if not isinstance(name, str) or name not in TOOLS:
         return f"Error: unknown tool {name!r}. Available tools: {', '.join(TOOLS)}."
     if not isinstance(args, dict):
         return "Error: args must be a JSON object."
@@ -220,7 +220,7 @@ def run_agent(question, max_steps=6, model=call_model):
     return "Stopped: the step limit was reached before the agent finished."
 ```
 
-To see why this matters, here is a fake model that makes the same mistake but reads what
+To see why this matters, here is a stand-in model that makes the same mistake but reads what
 comes back:
 
 ```python
@@ -228,7 +228,10 @@ def recovering_model(messages):
     """A stand-in model that tries a missing tool, reads the error, and corrects itself."""
     last = messages[-1]["content"]
     if "unknown tool" in last:
-        return '{"thought": "No such tool. calculate can do this.", "tool": "calculate", "args": {"expression": "6 * 7"}}'
+        return (
+            '{"thought": "No such tool. calculate can do this.", '
+            '"tool": "calculate", "args": {"expression": "6 * 7"}}'
+        )
     if last.startswith("Tool result:"):
         return "6 times 7 is 42."
     return '{"thought": "I will multiply.", "tool": "multiply", "args": {"a": 6, "b": 7}}'
@@ -268,12 +271,14 @@ step. You met this in the Memory lesson: the conversation has a size limit.
 ## Your turn
 
 Complete `clip` so that a long result is cut to `limit` characters, with a note saying it was
-cut. A result that is already short enough must come back unchanged.
+cut. A result that is already short enough must come back unchanged. Then run the cell.
 
 ```python
 def clip(text, limit=2000):
-    """Shorten text to at most `limit` characters, saying so when anything was removed."""
-    return text  # FIXME: if text is longer than limit, return the first `limit` characters + "\n[truncated]"
+    """Keep the first `limit` characters of text, adding a note when anything was removed."""
+    # FIXME: if text is longer than limit, return the first `limit` characters
+    # followed by "\n[truncated]"
+    return text
 
 
 len(clip("x" * 5000))
@@ -282,26 +287,37 @@ len(clip("x" * 5000))
 ```check
 task: "The agent survives bad tool requests, stops at its step limit, and `clip` shortens long results."
 python: |
+  for _name in ("run_agent", "run_tool", "confused_model", "recovering_model"):
+      assert callable(globals().get(_name)), "Run every cell from the top first."
+  assert callable(globals().get("clip")), "Run the Your turn cell so that it defines clip."
   assert run_tool({"tool": "nope"}).startswith("Error: unknown tool"), "run_tool should describe an unknown tool."
   assert run_tool({"tool": "calculate", "args": {"expression": "x"}}).startswith("Error: ValueError")
   assert run_tool({"tool": "calculate", "args": {"expression": "2 + 2"}}) == "4"
   import contextlib, io
-  with contextlib.redirect_stdout(io.StringIO()):
+  stopped = recovered = None
+  with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(Exception):
       stopped = run_agent("x", model=confused_model, max_steps=2)
       recovered = run_agent("x", model=recovering_model)
+  assert isinstance(stopped, str) and isinstance(recovered, str), (
+      "run_agent crashed on a bad tool request. Run the cell in section 2 that rewrites the loop."
+  )
   assert stopped.startswith("Stopped:"), "run_agent should stop at max_steps."
   assert "42" in recovered, "run_agent should let the model recover from a tool error."
   assert clip("short") == "short", "clip must not change short text."
   clipped = clip("x" * 5000, limit=100)
-  assert clipped.startswith("x" * 100) and clipped.endswith("[truncated]"), "clip should keep `limit` characters and add [truncated]."
+  assert (
+      isinstance(clipped, str)
+      and clipped.startswith("x" * 100)
+      and clipped.endswith("[truncated]")
+  ), "clip should keep `limit` characters and add [truncated]."
   assert len(clipped) < 130
-hint: "`text[:limit]` is the first `limit` characters. Return it plus `\"\\n[truncated]\"` only when `len(text) > limit`."
-success: "Your agent now handles bad requests, tool failures, runaway loops, and oversized results."
+hint: "Run every cell from the top first. Then, for `clip`: `text[:limit]` is the first `limit` characters. Return it plus `\"\\n[truncated]\"` only when `len(text) > limit`."
+success: "Your agent now handles bad requests, tool failures, and runaway loops, and you have a way to shorten oversized results."
 ```
 
 ```solution
 def clip(text, limit=2000):
-    """Shorten text to at most `limit` characters, saying so when anything was removed."""
+    """Keep the first `limit` characters of text, adding a note when anything was removed."""
     if len(text) <= limit:
         return text
     return text[:limit] + "\n[truncated]"
@@ -321,8 +337,8 @@ To use it, change one line in `run_tool` to `return clip(str(TOOLS[name](**args)
 | The model never finishes | `max_steps` |
 | A result is too long | `clip` |
 
-Every one of these is a failure of the agent doing its job badly. The last lesson is about a
-different kind of problem: an agent doing a job it was never given.
+Every one of these is the agent doing its job badly. The next lesson is about a different
+kind of problem: an agent doing a job it was never given.
 
 ## Next
 

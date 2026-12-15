@@ -25,8 +25,19 @@
 #   export NVIDIA_API_KEY=nvapi-...      # or put it in .env (see .env.example)
 #   ./setup.sh
 #
+#   ./setup.sh --prepare                 # get the host ready, and stop there
+#
+# With --prepare the script only gets this machine ready for a learner who runs
+# NemoClaw's installer and answers its onboarding wizard themselves. It does steps
+# 1 and 2, makes the same checks that stop a full run before the installer, and
+# takes away other users' write access to the directories the installer uses. It
+# ends with "Ready for the installer.", or with "Already set up" when the pinned
+# release and the `agent` sandbox are already here. It does not run the installer,
+# and it neither needs nor reads NVIDIA_API_KEY.
+#
 # Environment:
-#   NVIDIA_API_KEY      Required. Read from the environment, then from .env.
+#   NVIDIA_API_KEY      Required, except with --prepare. Read from the environment,
+#                       then from .env.
 #   CLAW_FORCE_INSTALL  Set to 1 to rerun the NemoClaw installer even when the
 #                       pinned release is already present, or to let it install
 #                       over a different release.
@@ -42,6 +53,15 @@
 # claw-training-assets course for that.
 
 set -euo pipefail
+
+prepare_only=""
+for argument in "$@"; do
+  if [[ "${argument}" != "--prepare" ]]; then
+    printf "setup.sh: unknown argument '%s'. Usage: ./setup.sh [--prepare]\n" "${argument}" >&2
+    exit 2
+  fi
+  prepare_only=1
+done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${repo_root}"
@@ -81,16 +101,19 @@ ok "uv is on PATH"
 # --------------------------------------------------------------------------
 # 2. NVIDIA API key (never printed)
 # --------------------------------------------------------------------------
-step "Loading NVIDIA_API_KEY"
+# With --prepare nothing here uses the key: the learner gives it to the wizard.
+if [[ -z "${prepare_only}" ]]; then
+  step "Loading NVIDIA_API_KEY"
 
-if [[ -z "${NVIDIA_API_KEY:-}" && -f .env ]]; then
-  NVIDIA_API_KEY="$(sed -n 's/^NVIDIA_API_KEY=//p' .env | head -n 1 | tr -d '\r"'"'"'')"
+  if [[ -z "${NVIDIA_API_KEY:-}" && -f .env ]]; then
+    NVIDIA_API_KEY="$(sed -n 's/^NVIDIA_API_KEY=//p' .env | head -n 1 | tr -d '\r"'"'"'')"
+  fi
+  if [[ ! "${NVIDIA_API_KEY:-}" =~ ^nvapi-[A-Za-z0-9_-]{16,}$ ]]; then
+    fail "NVIDIA_API_KEY is missing or is not an nvapi- key. Export it, or copy .env.example to .env and fill it in."
+  fi
+  export NVIDIA_API_KEY
+  ok "NVIDIA_API_KEY is set"
 fi
-if [[ ! "${NVIDIA_API_KEY:-}" =~ ^nvapi-[A-Za-z0-9_-]{16,}$ ]]; then
-  fail "NVIDIA_API_KEY is missing or is not an nvapi- key. Export it, or copy .env.example to .env and fill it in."
-fi
-export NVIDIA_API_KEY
-ok "NVIDIA_API_KEY is set"
 
 # --------------------------------------------------------------------------
 # 3. Python environment for the site and its helpers
@@ -296,8 +319,22 @@ fi
 if [[ "${CLAW_FORCE_INSTALL:-0}" != "1" ]] &&
   [[ "${nemoclaw_before}" == "${nemoclaw_expected}" ]] &&
   sandbox_exists; then
+  if [[ -n "${prepare_only}" ]]; then
+    step "NemoClaw ${nemoclaw_expected} and sandbox '${sandbox_name}' already present"
+    printf 'Already set up: the course sandbox exists.\n'
+    exit 0
+  fi
   step "NemoClaw ${nemoclaw_expected} and sandbox '${sandbox_name}' already present; skipping install"
 else
+  # With --prepare the learner runs the installer. Leave its directories the way a
+  # full run does just before the installer, and stop here.
+  if [[ -n "${prepare_only}" ]]; then
+    tighten_install_dirs
+    check_install_dirs
+    step "This host is ready"
+    printf 'Ready for the installer.\n'
+    exit 0
+  fi
   step "Installing NemoClaw ${nemoclaw_tag} and onboarding sandbox '${sandbox_name}' (several minutes)"
   tighten_install_dirs
   check_install_dirs

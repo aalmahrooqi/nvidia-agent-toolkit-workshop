@@ -16,6 +16,7 @@ from child processes is captured too, not just ``print``.
 """
 
 import ast
+import codecs
 import json
 import linecache
 import os
@@ -26,6 +27,21 @@ import threading
 import traceback
 
 SENTINEL = b"\x00claw-kernel-flush\x00"
+
+# True only while a cell's own code is running. See _on_interrupt.
+_cell_running = False
+
+
+def _on_interrupt(signum: int, frame: object) -> None:
+    """Handle SIGINT: stop the running cell, once. Between cells it does nothing.
+
+    The server can send more than one interrupt for one Stop, and one can arrive
+    after its cell has ended. Those must not end the kernel or reach the next cell.
+    """
+    global _cell_running
+    if _cell_running:
+        _cell_running = False
+        raise KeyboardInterrupt
 
 
 class _Channel:
@@ -50,6 +66,8 @@ class _OutputPump(threading.Thread):
         self._channel = channel
         self.current_id: str | None = None
         self._flushed = threading.Event()
+        # A character cut in two by the end of a read is completed by the next read.
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def run(self) -> None:
         pending = b""
@@ -57,16 +75,16 @@ class _OutputPump(threading.Thread):
             pending += chunk
             while SENTINEL in pending:
                 before, pending = pending.split(SENTINEL, 1)
-                self._emit(before)
+                self._emit(before, final=True)  # the cell ends here
                 self._flushed.set()
             # Hold back a tail that might be the start of a sentinel.
             keep = len(SENTINEL) - 1 if SENTINEL[:1] in pending[-len(SENTINEL) :] else 0
             ready, pending = (pending[:-keep], pending[-keep:]) if keep else (pending, b"")
             self._emit(ready)
 
-    def _emit(self, data: bytes) -> None:
-        if data and self.current_id is not None:
-            text = data.decode("utf-8", errors="replace")
+    def _emit(self, data: bytes, final: bool = False) -> None:
+        text = self._decoder.decode(data, final)
+        if text and self.current_id is not None:
             self._channel.send({"id": self.current_id, "output": text})
 
     def drain(self) -> None:
@@ -89,9 +107,11 @@ def _show(value: object) -> None:
 
 def _run_cell(code: str, filename: str, namespace: dict) -> bool:
     """Execute one cell. Returns True when it finished without raising."""
+    global _cell_running
     # Registering the source lets tracebacks quote the learner's own lines.
     linecache.cache[filename] = (len(code), None, code.splitlines(keepends=True), filename)
     try:
+        _cell_running = True
         tree = ast.parse(code, filename, "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -102,22 +122,30 @@ def _run_cell(code: str, filename: str, namespace: dict) -> bool:
             namespace["_"] = value
             _show(value)
     except KeyboardInterrupt:
+        sys.stdout.flush()  # what the cell printed before it was stopped stays before this
         print("KeyboardInterrupt: the cell was stopped.", file=sys.stderr)
         return False
     except SystemExit as exc:
+        sys.stdout.flush()
         print(f"SystemExit: {exc.code}", file=sys.stderr)
         return False
     except BaseException as exc:  # noqa: BLE001 - report every failure to the learner
+        sys.stdout.flush()  # what the cell printed before the error stays before it
         # Drop this file's own frames so the traceback starts at the learner's code.
         trace = exc.__traceback__
         while trace is not None and trace.tb_frame.f_code.co_filename == __file__:
             trace = trace.tb_next
+        if isinstance(exc, SyntaxError) and exc.filename == filename:
+            trace = None  # the cell did not parse; the frames left are ast.parse's own
         traceback.print_exception(type(exc), exc, trace)
         return False
+    finally:
+        _cell_running = False
     return True
 
 
 def main() -> None:
+    signal.signal(signal.SIGINT, _on_interrupt)
     channel = _Channel(os.dup(1))
     read_fd, write_fd = os.pipe()
     os.dup2(write_fd, 1)
@@ -131,15 +159,14 @@ def main() -> None:
 
     namespace: dict = {"__name__": "__main__", "__builtins__": __builtins__}
     count = 0
-    stdin = os.fdopen(0, "r", encoding="utf-8")
-    # A cell must not read the protocol stream.
+    # Neither a cell nor a process it starts may read the protocol stream: move it off
+    # descriptor 0 and leave /dev/null there.
+    stdin = os.fdopen(os.dup(0), "r", encoding="utf-8")
     sys.stdin = open(os.devnull, encoding="utf-8")  # noqa: SIM115 - lives as long as the kernel
+    os.dup2(sys.stdin.fileno(), 0)
 
     while True:
-        try:
-            line = stdin.readline()
-        except KeyboardInterrupt:
-            continue  # an interrupt that arrived between cells
+        line = stdin.readline()
         if not line:
             return
         request = json.loads(line)
@@ -153,16 +180,11 @@ def main() -> None:
         ok = False
         try:
             ok = _run_cell(request["code"], f"<cell {count}>", namespace)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt:  # it arrived while the cell's own error was being reported
             print("KeyboardInterrupt: the cell was stopped.", file=sys.stderr)
-        # A late interrupt must not escape while the result is being reported.
-        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        try:
-            pump.drain()
-            channel.send({"id": request["id"], "done": True, "ok": ok})
-            pump.current_id = None
-        finally:
-            signal.signal(signal.SIGINT, previous)
+        pump.drain()
+        channel.send({"id": request["id"], "done": True, "ok": ok})
+        pump.current_id = None
 
 
 if __name__ == "__main__":

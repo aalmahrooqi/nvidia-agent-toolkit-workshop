@@ -21,9 +21,10 @@ Some fenced blocks get special treatment:
   (a hidden prompt, a TUI). They get a "Run in shell" button that types the
   command into the page's live shell instead. A course with ``shell: false``
   has no live shell, so its lessons may not use them.
-* ``check`` fences define a graded check: YAML with ``task`` and either
+* ``check`` fences define a graded check: YAML with ``task``, either
   ``command`` (bash, passes on exit code 0) or ``python`` (run in the lesson's
-  kernel, passes when it does not raise). Only the task and hint reach the
+  kernel, passes when it does not raise), and optionally ``hint`` and
+  ``success`` (the message shown on a pass). The task and hint are in the
   page; the grading code stays on the server and is looked up by id.
 * ``key`` fences render a field for one API key: YAML with ``name``, ``label``,
   and optionally ``placeholder``, ``hint``, ``optional``.
@@ -44,6 +45,7 @@ lesson is escaped, so use Markdown: ``![alt](/assets/...)`` for images served
 from the repository's ``assets/`` directory, and ``> `` block quotes for
 callouts. An image on a line of its own with a title,
 ``![alt](/assets/... "Caption")``, is shown with that title as its caption.
+Every image is a link to its own file, which opens at full size in a new tab.
 """
 
 import html
@@ -181,7 +183,9 @@ def _cell(body: str, kind: str) -> str:
         f'<div class="cell codeblock" data-kind="{kind}">'
         f"{_code_head(kind, buttons)}"
         f'<textarea class="cell-code" rows="{rows}" spellcheck="false" '
-        f'autocapitalize="off" autocomplete="off" aria-label="Code cell">{body}</textarea>'
+        'autocapitalize="off" autocomplete="off" aria-label="Code cell" '
+        # The page template holds the note this names: which keys run and leave a cell.
+        f'aria-describedby="cell-keys">{body}</textarea>'
         '<pre class="cell-output" hidden></pre>'
         # Shown after every run, so a cell that prints nothing still visibly ran.
         '<div class="cell-foot" hidden><span class="cell-status" role="status"></span>'
@@ -228,6 +232,19 @@ def _agent_map(code: str) -> str:
         adding = f"This lesson adds: {AGENT_PARTS[reached][1]}."
         caption = f"Built so far: {', '.join(built)}. {adding}" if built else adding
 
+    # What the picture shows, for a screen reader. The caption is read separately, so
+    # this is made from the state of the pieces and does not say the caption again.
+    description = ["Diagram of the agent: one piece in the center with six pieces around it."]
+    if reached < 0:
+        description.append("All seven are empty.")
+    else:
+        if built:
+            description.append(f"Built: {', '.join(built)}.")
+        description.append(f"Highlighted in this lesson: {AGENT_PARTS[reached][1]}.")
+        empty = len(AGENT_PARTS) - reached - 1
+        if empty:
+            description.append(f"Still empty: {empty} piece{'s' if empty > 1 else ''}.")
+
     center_x, center_y, hub_radius, slot_radius = 320, 190, 48, 36
     spokes, nodes = [], []
 
@@ -270,7 +287,9 @@ def _agent_map(code: str) -> str:
 
     return (
         '<figure class="agent-map">'
-        f'<svg viewBox="0 0 640 376" role="img" aria-label="{html.escape(caption, quote=True)}">'
+        # The box is cut to the drawing, which spans x 89 to 551: no empty margin at the
+        # sides, so the labels are as large as a narrow screen allows.
+        f'<svg viewBox="72 0 496 376" role="img" aria-label="{html.escape(" ".join(description))}">'
         f"{''.join(spokes)}{''.join(nodes)}"
         "</svg>"
         f"<figcaption>{_inline(caption)}</figcaption>"
@@ -399,8 +418,12 @@ def _stack_map(code: str) -> str:
     )
 
 
-# What mistune writes for ![alt](url "title"); alt and title are already escaped.
-_TITLED_IMAGE = re.compile(r'(<img src="[^"]*" alt="[^"]*") title="([^"]*)" />')
+# What mistune writes for an image's alt text, which is already escaped.
+_IMAGE_ALT = re.compile(r' alt="([^"]*)"')
+# An image inside the link that image() below puts around it.
+_IMAGE_LINK = re.compile(r'<a class="image-link"[^>]*>(<img [^>]*/>)</a>')
+# A linked image written as ![alt](url "title"); alt and title are already escaped.
+_TITLED_IMAGE = re.compile(r'(<a [^>]*><img src="[^"]*" alt="[^"]*") title="([^"]*)" /></a>')
 
 
 class _LessonRenderer(mistune.HTMLRenderer):
@@ -410,19 +433,30 @@ class _LessonRenderer(mistune.HTMLRenderer):
         self.checks: list[Check] = []
         self.terminal_blocks = 0
 
+    def image(self, text: str, url: str, title: str | None = None) -> str:
+        """An image is a link to its own file, so a diagram can be opened at full size."""
+        image = super().image(text, url, title)
+        alt = _IMAGE_ALT.search(image).group(1) or "Image"
+        return (
+            f'<a class="image-link" href="{self.safe_url(url)}" target="_blank" '
+            f'rel="noopener noreferrer" aria-label="{alt} (opens at full size in a new tab)">'
+            f"{image}</a>"
+        )
+
     def paragraph(self, text: str) -> str:
         """An image with a title, alone in its paragraph, shows the title as its caption."""
         image = _TITLED_IMAGE.fullmatch(text.strip())
         if image is None:
             return super().paragraph(text)
         return (
-            f'<figure class="lesson-figure">{image.group(1)} />'
+            f'<figure class="lesson-figure">{image.group(1)} /></a>'
             f"<figcaption>{image.group(2)}</figcaption></figure>\n"
         )
 
     def link(self, text: str, url: str, title: str | None = None) -> str:
         """Links to other sites open in a new tab, so the lesson and its output stay open."""
-        rendered = super().link(text, url, title)
+        # An image that the lesson made a link keeps that link, and not its own inside it.
+        rendered = super().link(_IMAGE_LINK.sub(r"\1", text), url, title)
         if url.startswith(("http://", "https://")):
             rendered = rendered.replace("<a ", '<a target="_blank" rel="noopener noreferrer" ', 1)
         return rendered
@@ -482,7 +516,7 @@ class _LessonRenderer(mistune.HTMLRenderer):
         hint = ""
         if check.hint:
             hint = (
-                '<button type="button" class="btn btn-hint">Hint</button>'
+                '<button type="button" class="btn btn-hint" aria-expanded="false">Hint</button>'
                 f'<p class="check-hint" hidden>{_inline(check.hint)}</p>'
             )
         return (
@@ -523,7 +557,7 @@ class _LessonRenderer(mistune.HTMLRenderer):
 
 
 def slug_for(path: Path) -> str:
-    """``01_nemoclaw_openclaw.md`` -> ``nemoclaw-openclaw``."""
+    """``05_what_makes_an_agent.md`` -> ``what-makes-an-agent``."""
     return _ORDER_PREFIX_RE.sub("", path.stem).replace("_", "-").lower()
 
 

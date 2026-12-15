@@ -40,17 +40,22 @@
   --accent-text: #447000;
   --accent-strong: #76b900;
   --code-bg: #eef2ee;
-  --pass: #2e7d32;
-  --fail: #c62828;
+  --pass: #256b29;
+  --fail: #b71c1c;
   --shell-bg: #0d1110;
   --topbar: 49px;
+  /* The terminal drawer: the bar that is always there, and the panel when it is open. */
+  --terminal-bar: 40px;
+  --terminal-height: clamp(200px, 40vh, 480px);
   /* Code blocks: a gray terminal pane in light mode, a near-black one in dark mode. */
   --code-surface: #eceff1;
   --code-head: #dde2e6;
   --code-out: #f6f8f9;
   --code-fg: #1b2420;
-  --code-dim: #5b6770;
+  --code-dim: #56616a;
   --code-line: #c5ccd2;
+  /* The outline and the caret of the code cell being typed in. */
+  --code-focus: var(--accent-text);
   color-scheme: light;
 }
 
@@ -74,6 +79,7 @@
     --code-fg: #dfe7e1;
     --code-dim: #8b978f;
     --code-line: #2a342e;
+    --code-focus: var(--accent-strong);
   }
 }
 
@@ -95,11 +101,15 @@
   --code-fg: #dfe7e1;
   --code-dim: #8b978f;
   --code-line: #2a342e;
+  --code-focus: var(--accent-strong);
 }
 
 * { box-sizing: border-box; }
 
 html, body { height: 100%; }
+/* Where the window scrolls, it scrolls under the pinned top bar. Whatever Tab moves to is
+   kept clear of the bar, and Space or Page Down stops short of skipping what it covers. */
+html { scroll-padding-top: calc(var(--topbar) + 16px); }
 
 body {
   margin: 0;
@@ -109,7 +119,26 @@ body {
   font: 16px/1.6 "NVIDIA Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-a { color: var(--accent); }
+a { color: var(--accent-text); }
+
+/* ---- skip link: the first Tab stop of a lesson page, out of sight until the keyboard
+   reaches it. It moves the keyboard to the lesson's title. ---- */
+.skip {
+  position: fixed;
+  top: -4rem;
+  left: 8px;
+  z-index: 3;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 14px;
+}
+.skip:focus { top: 8px; outline: 2px solid var(--accent-text); outline-offset: 2px; }
+/* The title is where reading starts, not a control: it shows no outline, and it lands with
+   the line above it in view. */
+#lesson-title { scroll-margin-top: 2rem; }
+#lesson-title:focus { outline: none; }
 
 /* ---- top bar ---- */
 .topbar {
@@ -134,7 +163,10 @@ a { color: var(--accent); }
 
 .steps { display: flex; gap: 16px; margin-left: auto; font-size: 14px; white-space: nowrap; }
 .steps a { color: var(--fg-dim); text-decoration: none; }
-.steps a:hover { color: var(--accent); }
+.steps a:hover { color: var(--accent-text); }
+/* The bar's own controls are always in view. Counting them as if they sat below the bar
+   stops the page moving when Tab reaches them. */
+.topbar :is(a, button) { scroll-margin: calc(-1 * (var(--topbar) + 16px)) 0 calc(var(--topbar) + 16px); }
 
 /* ---- two panes ---- */
 .split {
@@ -293,6 +325,11 @@ pre code { padding: 0; background: none; font-size: 13px; line-height: 1.55; }
 table { margin: 14px 0; border-collapse: collapse; font-size: 14.5px; }
 th, td { padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { background: var(--panel); }
+/* A table wider than the column scrolls sideways inside itself, and a long piece of inline
+   code may break, so neither widens the page on a narrow screen. */
+.lesson table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
+.lesson > table { max-width: min(100%, 46rem); }
+.lesson :not(pre) > code { overflow-wrap: break-word; }
 
 blockquote {
   margin: 14px 0;
@@ -300,6 +337,11 @@ blockquote {
   border-left: 3px solid var(--accent-strong);
   color: var(--fg-dim);
 }
+
+/* A "---" in a lesson is one thin line in the theme's color. Straight before a section
+   heading it is dropped, because the heading already draws that line. */
+hr { height: 0; margin: 28px 0; border: 0; border-top: 1px solid var(--line); }
+hr:has(+ h2) { display: none; }
 
 /* ---- buttons ---- */
 .btn {
@@ -313,7 +355,7 @@ blockquote {
   cursor: pointer;
 }
 .btn:hover { border-color: var(--accent); }
-.btn:disabled { opacity: 0.6; cursor: progress; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .btn-run, .btn-check {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
@@ -366,26 +408,138 @@ blockquote {
   border-top: 1px solid var(--line);
 }
 
-/* ---- live shell ---- */
-.shell {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--shell-bg);
-  border-left: 1px solid var(--line);
+/* ---- terminal drawer: a bar at the bottom of the page that opens into a real shell ---- */
+/* Closed, it is one quiet bar in the page's own colors. Open, the bar and the panel take
+   the terminal's dark surface in both themes. */
+.terminal-drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  color: var(--fg);
 }
+.terminal-open .terminal-drawer { background: var(--shell-bg); border-top-color: #232b26; color: #d7e0d8; }
 
-.shell-bar {
+.terminal-bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
-  color: #d7e0d8;
+  height: var(--terminal-bar);
+  padding: 0 14px;
   font-size: 13px;
-  border-bottom: 1px solid #232b26;
 }
-.shell-title { font-weight: 600; }
-.shell-status { margin-right: auto; color: #8b978f; }
+
+.terminal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+/* The ring is the darker green on the closed bar's light surface, as on a code cell, and
+   the bright one on the terminal's dark surface. */
+.terminal-toggle:focus-visible { outline: 2px solid var(--code-focus); outline-offset: 1px; }
+.terminal-open .terminal-toggle:focus-visible { outline-color: var(--accent-strong); }
+/* A chevron: up while the drawer is closed, down while it is open. */
+.terminal-toggle::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: translateY(2px) rotate(-45deg);
+}
+.terminal-toggle[aria-expanded="true"]::before { transform: translateY(-2px) rotate(135deg); }
+
+.terminal-hint {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  color: var(--fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-open .terminal-hint { color: #8b978f; }
+
+.terminal-panel { display: flex; height: var(--terminal-height); border-top: 1px solid #232b26; }
+.terminal-panel[hidden] { display: none; }
+
+/* The open drawer's top edge is a handle: drag it, or focus it and press the arrow keys, and
+   app.js sets --terminal-height. It lies across the edge, a few pixels to either side. */
+.terminal-resize { display: none; }
+.terminal-open .terminal-resize {
+  display: block;
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  height: 11px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+/* A short grip in the middle of the edge, just inside the drawer. */
+.terminal-resize::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 3px;
+  border-radius: 2px;
+  background: #8b978f;
+}
+.terminal-resize:hover::before,
+.terminal-resizing .terminal-resize::before { background: var(--accent-strong); }
+/* With the keyboard on it, the whole edge lights up. */
+.terminal-resize:focus-visible { outline: none; }
+.terminal-resize:focus-visible::before { left: 0; width: 100%; border-radius: 0; background: var(--accent-strong); }
+/* Where the system forces its own colors (Windows High Contrast) a background color is not
+   drawn, so the grip and the lit edge take the system's colors there. */
+@media (forced-colors: active) {
+  .terminal-resize::before,
+  .terminal-resize:hover::before,
+  .terminal-resizing .terminal-resize::before { background: CanvasText; }
+  .terminal-resize:focus-visible::before { background: Highlight; }
+}
+/* While the edge is dragged, the pointer keeps its shape and selects nothing on its way. */
+body.terminal-resizing { cursor: ns-resize; user-select: none; }
+/* A finger needs more to hold on to than a pointer does. */
+@media (pointer: coarse) {
+  .terminal-open .terminal-resize { top: -18px; height: 23px; }
+  .terminal-resize::before { top: 19px; }
+}
+
+/* The page ends above the drawer, so the bar never covers the last lines of a lesson, and
+   whatever Tab moves to is kept clear of it. */
+body.has-terminal { padding-bottom: var(--terminal-bar); }
+body.has-terminal.terminal-open { padding-bottom: calc(var(--terminal-bar) + var(--terminal-height)); }
+html:has(body.has-terminal) { scroll-padding-bottom: calc(var(--terminal-bar) + 16px); }
+html:has(body.terminal-open) { scroll-padding-bottom: calc(var(--terminal-bar) + var(--terminal-height) + 16px); }
+/* On paper there is no terminal: a fixed bar would be printed over the foot of every page. */
+@media print {
+  .terminal-drawer { display: none; }
+  body.has-terminal, body.has-terminal.terminal-open { padding-bottom: 0; }
+}
+
+/* One line in the bar, however long the message and however narrow the window. */
+.shell-status {
+  min-width: 0;
+  overflow: hidden;
+  color: #8b978f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-bar .btn { flex: none; white-space: nowrap; }
 .shell-status::before {
   content: "";
   display: inline-block;
@@ -400,25 +554,43 @@ blockquote {
 
 .btn-quiet { background: transparent; border-color: #3a453e; color: #d7e0d8; }
 
-#terminal { flex: 1; min-height: 0; padding: 10px 6px 6px 12px; }
+/* The space around the terminal is the panel's. xterm fits its rows to the whole box of
+   #terminal, so padding on that box would push the last row off the bottom of the window. */
+.terminal-panel { padding: 10px 6px 6px 12px; }
+#terminal { flex: 1; min-width: 0; min-height: 0; }
 
-/* ---- narrow screens: lesson on top, shell below ---- */
+/* ---- narrow screens ---- */
 @media (max-width: 900px) {
   html, body { height: auto; }
   .split { display: block; height: auto; }
   .lesson { overflow: visible; padding: 24px 16px 32px; }
-  .shell { position: sticky; bottom: 0; height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  .terminal-hint { display: none; }
+  .terminal-bar .shell-status { margin-left: auto; }
+}
+
+/* ---- narrow windows: the top bar wraps, so every control stays on the screen ---- */
+@media (max-width: 700px) {
+  .topbar { height: auto; min-height: var(--topbar); flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; }
+  .steps { flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; }
+  /* The wrapped bar is up to three rows tall, so what Tab moves to is kept further down. */
+  html { scroll-padding-top: 128px; }
+  .topbar :is(a, button) { scroll-margin: -128px 0 128px; }
 }
 
 /* ---- lesson images and collapsed solutions ---- */
 .lesson img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+/* An image is a link to its own file, which opens at full size in a new tab. The keyboard's
+   focus ring goes around the image, whatever box the browser gives the link itself. */
+.image-link { cursor: zoom-in; }
+.image-link:focus-visible { outline: none; }
+.image-link:focus-visible img { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 /* An image with a title, alone in its paragraph: the title is its caption. */
 .lesson-figure { margin: 22px 0 26px; text-align: center; }
 .lesson-figure img { display: block; margin: 0 auto; }
 .lesson-figure figcaption { margin-top: 6px; color: var(--fg-dim); font-size: 14px; }
 
 details.solution { margin: 14px 0; }
-details.solution summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+details.solution summary { cursor: pointer; color: var(--accent-text); font-size: 14px; }
 details.solution .codeblock { margin-top: 8px; }
 
 /* ---- code blocks: one terminal-style look for cells, shell commands, and plain code.
@@ -501,9 +673,13 @@ details.solution .codeblock { margin-top: 8px; }
   overflow-y: hidden;
   resize: none;
   tab-size: 4;
-  caret-color: var(--accent-strong);
+  caret-color: var(--code-focus);
 }
-.cell-code:focus { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+.cell-code:focus { outline: 2px solid var(--code-focus); outline-offset: -2px; }
+/* A long shell command wraps, so all of it can be read. Python keeps its lines as written. */
+.cell[data-kind="bash"] .cell-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* So does a command for the terminal. */
+.cmd pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .codeblock .cell-output {
   max-height: 22rem;
@@ -521,9 +697,28 @@ details.solution .codeblock { margin-top: 8px; }
 a.brand { color: var(--fg); text-decoration: none; }
 .steps .btn { padding: 2px 10px; }
 
-/* ---- notebook lessons: no side shell, one centered column ---- */
-.no-shell .split { grid-template-columns: minmax(0, 1fr); }
+/* What a button did, said to screen readers: on the page and read aloud, but out of sight. */
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- every lesson: one centered column (the terminal, where a course has one, is the
+   drawer at the bottom of the page, not a pane beside the lesson) ---- */
+/* The window scrolls, not the lesson pane, so Space, Page Down and the arrow keys work as
+   soon as the page opens, and a reload keeps the reader's place. */
+body.no-shell { height: auto; }
+.no-shell .split { grid-template-columns: minmax(0, 1fr); height: auto; }
+.no-shell .lesson { overflow: visible; }
 .no-shell .lesson > * { max-width: 54rem; margin-left: auto; margin-right: auto; }
+/* A table is only as wide as its content, so auto margins would centre it away from the
+   left edge of the text. */
+.no-shell .lesson > table { max-width: min(100%, 54rem); margin-left: max(0px, calc((100% - 54rem) / 2)); }
 
 /* ---- API key fields ---- */
 .key-form {
@@ -590,7 +785,7 @@ body.home { height: auto; }
 }
 .course-lessons { margin: 14px 0 18px; padding-left: 1.4rem; }
 .course-lessons li { padding: 3px 0; }
-.course-lessons .minutes { margin-left: 8px; color: var(--fg-dim); font-size: 13px; }
+.course-lessons .minutes { margin-left: 8px; color: var(--fg-dim); font-size: 13px; white-space: nowrap; }
 .btn-start {
   display: inline-block;
   padding: 7px 16px;
@@ -624,7 +819,7 @@ img.logo-dark { display: none; }
 
 /* ---- agent map: the diagram that fills in as the course builds the agent ---- */
 .agent-map { margin: 22px 0 26px; text-align: center; }
-.agent-map svg { display: block; width: 100%; max-width: 620px; height: auto; margin: 0 auto; }
+.agent-map svg { display: block; width: 100%; max-width: 480px; height: auto; margin: 0 auto; }
 .agent-map figcaption { margin-top: 4px; color: var(--fg-dim); font-size: 14px; }
 
 .am-spoke { stroke: var(--line); stroke-width: 2; }

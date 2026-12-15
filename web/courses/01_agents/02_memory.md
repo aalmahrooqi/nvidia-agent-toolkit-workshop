@@ -98,7 +98,8 @@ print(chat("Hi! My name is Ada."))
 print(chat("What is my name?"))
 ```
 
-This time it knows. Look at what was actually sent to make that happen:
+This time it knows. Look at the list. Everything in it except the last reply was sent to
+make that happen:
 
 ```python
 history
@@ -134,7 +135,7 @@ The simplest fix is to forget on purpose and send only the most recent messages.
 
 ## Your turn
 
-Complete `recent` so it returns only the last `keep` messages of a list.
+Complete `recent` so it returns only the last `keep` messages of a list, then run the cell.
 
 ```python
 def recent(messages, keep=2):
@@ -149,9 +150,13 @@ len(short_history)
 ```check
 task: "`chat` remembers the conversation, and `recent` keeps only the last messages."
 python: |
-  assert len(history) >= 4, "Run the chat cells in order so the history has several messages."
+  assert callable(globals().get("call_model")), "Run every cell from the top, in order."
+  assert len(globals().get("history", [])) >= 4, (
+      "Run the chat cells in order so the history has several messages."
+  )
   roles = [message["role"] for message in history]
   assert roles[0] == "user" and "assistant" in roles, f"Unexpected roles: {roles}"
+  assert callable(globals().get("recent")), "Run the Your turn cell so that it defines recent."
   sample = [{"role": "user", "content": str(n)} for n in range(5)]
   assert recent(sample, keep=2) == sample[-2:], "recent(messages, keep=2) should return the last 2 messages."
   assert recent(sample, keep=4) == sample[-4:], "recent should respect the keep argument."

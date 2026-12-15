@@ -9,6 +9,7 @@ network rules into a running sandbox, and grading an exercise file.
     claw policy-add policy-lab httpbin.policy.yaml
     claw inference-check
     claw check-fs-policy exercise.policy.yaml
+    claw check-skill skill-practice/call-notes
 
 Other modules add their own subcommands by exposing ``add_commands(subparsers)``
 and being listed in ``COMMAND_MODULES``. A handler takes the parsed arguments
@@ -83,7 +84,7 @@ def cmd_nvidia_provider(args: argparse.Namespace) -> int:
     if not name:
         print(
             "No NVIDIA-backed provider found. NemoClaw registers one when it creates the "
-            "course sandbox, so run `claw setup` first.",
+            "course sandbox, so finish the Set Up Your Environment lesson first.",
             file=sys.stderr,
         )
         return 1
@@ -383,7 +384,8 @@ def _unfinished_setup_tail(log: Path, lines: int) -> str | None:
     """The last lines of the log of a setup run that did not finish, or None.
 
     None means there is nothing to report: no log, or a log that reached the end.
-    A launch-time install runs setup.sh directly and writes no log here.
+    A launch-time install (launchable/bootstrap.sh) writes its setup.sh output to the
+    same log, so a run that failed at launch is reported too.
     """
     try:
         text = log.read_text(encoding="utf-8", errors="replace")
@@ -405,14 +407,43 @@ def course_is_set_up() -> bool:
         return False
 
 
+def _prepare_host(course_dir: Path, pid_file: Path) -> int:
+    """Run ``setup.sh --prepare``: get this host ready for NemoClaw's own installer.
+
+    The learner runs that installer and gives its wizard the key, so this run is
+    handed no key. It is short and installs nothing, so it runs in the foreground
+    and writes to the cell, and leaves no log or pid file behind.
+    """
+    if _running_setup_pid(pid_file):
+        print("Setup is already running on this host. Run `claw setup` to watch it.")
+        return 1
+    if course_is_set_up():
+        print("Already set up: the course sandbox exists. Go to step 3 and confirm it.")
+        return 0
+    environment = {name: value for name, value in os.environ.items() if name != "NVIDIA_API_KEY"}
+    prepared = subprocess.run(
+        [str(course_dir / "setup.sh"), "--prepare"],
+        cwd=course_dir,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+    )
+    return prepared.returncode
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run setup.sh with the learner's NVIDIA API key, detached from the cell or shell.
 
     The key comes from the environment when the Setup lesson's cell supplies it
     (the learner saved it in the page), or from a hidden prompt in a terminal.
+
+    With ``--prepare`` it only gets the host ready for NemoClaw's installer, which
+    the learner then runs themselves: no key, and nothing detached.
     """
     log, pid_file = _setup_paths()
     course_dir = Path(os.environ.get("CLAW_COURSE_DIR") or REPO_ROOT)
+
+    if args.prepare:
+        return _prepare_host(course_dir, pid_file)
 
     running = _running_setup_pid(pid_file)
     if running:
@@ -424,7 +455,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         # inference. The sandbox being listed does not mean that run succeeded.
         unfinished = _unfinished_setup_tail(log, lines=25)
         if unfinished is not None:
-            print("The course sandbox exists, but the last `claw setup` run did not finish.")
+            print("The course sandbox exists, but the last setup run did not finish.")
             print(f"It ended like this:\n\n{unfinished}\n")
             print("Change this cell to `claw setup --force` to run setup again.")
             return 1
@@ -474,17 +505,169 @@ def cmd_setup(args: argparse.Namespace) -> int:
             pid_file.unlink(missing_ok=True)
 
 
+# The policy tiers the onboarding wizard offers besides Balanced, the one this course
+# is written for.
+OTHER_POLICY_TIERS = ("restricted", "open", "personal")
+
+
+def _other_registered_sandboxes(sandbox: str) -> list[str]:
+    """The sandboxes in NemoClaw's own list (~/.nemoclaw/sandboxes.json) besides ``sandbox``."""
+    from shared.utils.platform import _list_registered_sandbox_names
+
+    try:
+        names = _list_registered_sandbox_names()
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        # A list of a shape this does not know names nothing.
+        return []
+    return [name for name in names if name != sandbox]
+
+
+def _recorded_policy_tier(sandbox: str) -> str | None:
+    """The policy tier NemoClaw recorded for ``sandbox`` when it was onboarded, or None.
+
+    NemoClaw notes the tier in its own list of sandboxes after it has applied the
+    policy, and carries on when it cannot. So a missing note is not a fault, and
+    neither is a list this cannot read: both are None.
+    """
+    try:
+        text = (Path.home() / ".nemoclaw" / "sandboxes.json").read_text(encoding="utf-8")
+        tier = json.loads(text)["sandboxes"][sandbox]["appliedPolicySelection"]["tier"]
+    except (OSError, ValueError, LookupError, TypeError, RuntimeError):
+        return None
+    return tier if isinstance(tier, str) else None
+
+
+def _onboarding_record() -> dict:
+    """NemoClaw's note of its last onboarding run (~/.nemoclaw/onboard-session.json).
+
+    Empty when there is none, or when it is not something this can read.
+    """
+    try:
+        text = (Path.home() / ".nemoclaw" / "onboard-session.json").read_text(encoding="utf-8")
+        record = json.loads(text)
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _can_resume(record: dict) -> bool:
+    """True for a run that stopped part way, or is still going, and can be continued."""
+    return record.get("status") in ("in_progress", "failed") and record.get("resumable") is True
+
+
+def cmd_setup_check(args: argparse.Namespace) -> int:
+    """Check that onboarding left the sandbox this course uses.
+
+    This is the first line of the Setup lesson's check. It names the mistakes the
+    wizard lets a learner make, each with what to run next, in one short paragraph.
+    Whatever it cannot tell, it lets pass: the rest of that check still asks for a
+    Ready sandbox and a model that answers.
+    """
+    sandbox = os.environ.get("CLAW_SANDBOX") or "agent"
+    # The cell that sets up without the wizard is still at work. The messages below
+    # are about the wizard, and following one now would start a second install.
+    if _running_setup_pid(_setup_paths()[1]):
+        print(
+            "Setup is still running. Wait for `Setup complete.` in the setup cell, then "
+            "check again."
+        )
+        return 1
+    if not shutil.which("openshell"):
+        print("NemoClaw is not installed yet. Run the installer in step 2.")
+        return 1
+    try:
+        listed = {row[0] for row in _sandbox_rows()}
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        reason = " ".join(str(exc).split())[:300].rstrip(".") or "openshell sandbox list failed"
+        # OpenShell has no gateway until the wizard starts one, and says so in place of a
+        # list. That is a host with no sandbox yet, and the messages below cover it.
+        if "no active gateway" not in reason.lower():
+            print(
+                f"Could not list the sandboxes: {reason}. If the wizard is still running, "
+                "finish it, then check again."
+            )
+            return 1
+        listed = set()
+
+    record = _onboarding_record()
+    ours = record.get("sandboxName") == sandbox
+    # --fresh in every start-over command: a plain `nemoclaw onboard` continues a run
+    # that was interrupted, with the answers and the name that run already has.
+    start_over = (
+        f"run `nemoclaw {sandbox} destroy --yes` in the terminal, then "
+        f"`nemoclaw onboard --fresh`, and type {sandbox} as the sandbox name."
+    )
+    # The wizard was cancelled, or failed, after it had created the sandbox. NemoClaw
+    # keeps what is there and will not resume the run.
+    if ours and record.get("status") == "recovery_required":
+        print(f"The wizard stopped before it finished this sandbox. To start over, {start_over}")
+        return 1
+
+    if sandbox not in listed:
+        others = _other_registered_sandboxes(sandbox)
+        if not others:
+            still_running = (
+                "There is no sandbox yet. If the wizard is still running in the terminal, "
+                "finish it, then check again."
+            )
+            if _can_resume(record):
+                print(f"{still_running} If it stopped, run `nemoclaw onboard --resume` there.")
+            else:
+                print(f"{still_running} If it is not, press Run in shell in step 2.")
+            return 1
+        named = f"one named {others[0]}" if len(others) == 1 else f"these: {', '.join(others)}"
+        destroy = " and ".join(f"`nemoclaw {name} destroy --yes`" for name in others)
+        print(
+            f"There is no sandbox named {sandbox}, but NemoClaw has {named}. This course "
+            f"needs the name {sandbox}. In the terminal, run {destroy}, then "
+            f"`nemoclaw onboard --fresh`, and type {sandbox} as the sandbox name."
+        )
+        return 1
+
+    # The sandbox is listed while the wizard still has its policy to apply. The record
+    # says `complete` only once the wizard has reached `OpenClaw is ready`.
+    if ours and _can_resume(record):
+        print(
+            "The wizard has not finished with this sandbox. If it is still running in the "
+            "terminal, answer its last questions and wait for `OpenClaw is ready`. If it "
+            "stopped, run `nemoclaw onboard --resume` there."
+        )
+        return 1
+
+    tier = (_recorded_policy_tier(sandbox) or "").lower()
+    if tier in OTHER_POLICY_TIERS:
+        print(
+            f"The sandbox was onboarded with the {tier.capitalize()} policy tier. This "
+            "course is written for Balanced, and later lessons rely on what Balanced "
+            f"allows and blocks. To start over, run `nemoclaw {sandbox} destroy --yes` in "
+            f"the terminal, then `nemoclaw onboard --fresh`. Type {sandbox} as the sandbox "
+            "name, and press Enter at Policy tier."
+        )
+        return 1
+    return 0
+
+
 def cmd_policy_add(args: argparse.Namespace) -> int:
     """Merge the network entries in a YAML file into a running sandbox's policy."""
     from shared.utils.policies import upsert_network_policies
 
-    document = yaml.safe_load(Path(args.file).read_text(encoding="utf-8"))
+    try:
+        document = yaml.safe_load(Path(args.file).read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        print(f"{args.file} is not valid YAML: {exc}", file=sys.stderr)
+        return 1
     entries = document.get("network_policies", document) if isinstance(document, dict) else None
     if not isinstance(entries, dict) or not entries:
         print(f"{args.file} holds no network policy entries.", file=sys.stderr)
         return 1
 
-    policy = upsert_network_policies(args.sandbox, entries, timeout=30, render=False)
+    try:
+        # render=True: the output starts with the openshell command this runs.
+        policy = upsert_network_policies(args.sandbox, entries, timeout=30, render=True)
+    except TypeError as exc:
+        # An entry of the wrong shape, for example one left empty.
+        print(f"{args.file}: {exc}", file=sys.stderr)
+        return 1
     print(f"Added to {args.sandbox}: {', '.join(entries)}")
     print(f"Network policies now: {', '.join(policy.get('network_policies', {}))}")
     return 0
@@ -554,13 +737,123 @@ def cmd_check_fs_policy(args: argparse.Namespace) -> int:
     return 0
 
 
+# What OpenClaw's own skill lint asks of a description (src/skills/workshop/skill-lint.ts
+# in the pinned OpenClaw release): at most 160 bytes, and not opening with "This skill".
+# The word list is that file's NO_OP_WORDS. The name rule is from OpenClaw's
+# docs/tools/creating-skills.md; 64 characters is the limit of NemoClaw's skill installer.
+SKILL_DESCRIPTION_BYTES = 160
+SKILL_NAME_LENGTH = 64
+_SKILL_NAME_RE = re.compile(r"[a-z0-9-]+")
+_SKILL_OPENS_WITH_ITSELF_RE = re.compile(r"(?:this|a|the) skill\b", re.IGNORECASE)
+_SKILL_PRAISE_RE = re.compile(
+    r"\b(?:powerful|comprehensive|robust|seamless(?:ly)?|cutting-edge|state-of-the-art"
+    r"|be thorough|make sure to)\b",
+    re.IGNORECASE,
+)
+# A description written without quotes that has a colon and a space inside it.
+_SKILL_BARE_COLON_RE = re.compile(r"^description:[ \t]*[^\"'|>\s][^\n]*: ", re.MULTILINE)
+
+
+def skill_errors(folder: Path) -> list[str]:
+    """Check the name and description of the skill in ``folder``.
+
+    Returns one plain line for each rule broken. An empty list means none.
+    """
+    path = folder / "SKILL.md"
+    if not path.is_file():
+        return [f"{path} does not exist yet"]
+    lines = path.read_text(encoding="utf-8").splitlines()
+    closing = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if not lines or lines[0].strip() != "---" or closing is None:
+        return ["frontmatter: line 1 must be `---`, with a second `---` line to close it"]
+    block = "\n".join(lines[1:closing])
+    try:
+        document = yaml.compose(block, Loader=yaml.SafeLoader)
+        fields = yaml.safe_load(block)
+    except yaml.YAMLError:
+        if _SKILL_BARE_COLON_RE.search(block):
+            return [
+                "description: it has a colon followed by a space, so put the whole "
+                "description in double quotes"
+            ]
+        return [
+            'frontmatter: write it as `name: ...` and `description: "..."`, one per line, '
+            'with no `"` inside the description'
+        ]
+    if not isinstance(fields, dict):
+        return ["frontmatter: it needs a `name:` line and a `description:` line"]
+
+    errors = []
+    expected = folder.resolve().name
+    name = "" if fields.get("name") is None else str(fields["name"]).strip()
+    if not name:
+        errors.append("name: add a `name:` line")
+    else:
+        if not _SKILL_NAME_RE.fullmatch(name):
+            errors.append(f"name: `{name}` must be lowercase letters, digits and hyphens only")
+        if len(name) > SKILL_NAME_LENGTH:
+            errors.append(
+                f"name: {len(name)} characters is too long; the limit is {SKILL_NAME_LENGTH}"
+            )
+        if name != expected:
+            errors.append(f"name: `{name}` must be the same as the folder, `{expected}`")
+
+    description = fields.get("description")
+    if not isinstance(description, str) or not description.strip():
+        errors.append("description: add a `description:` line that says when to use the skill")
+        return errors
+    description = description.strip()
+    value = next((v for k, v in document.value if k.value == "description"), None)
+    if value is not None and value.end_mark.line > value.start_mark.line:
+        errors.append("description: keep it on one line")
+    size = len(description.encode("utf-8"))
+    if size > SKILL_DESCRIPTION_BYTES:
+        errors.append(
+            f"description: {size} bytes is too long; keep it to {SKILL_DESCRIPTION_BYTES} "
+            "or fewer, with the situations first"
+        )
+    if _SKILL_OPENS_WITH_ITSELF_RE.match(description):
+        errors.append(
+            'description: open with the situations the skill is for, not with "This skill"'
+        )
+    praise = sorted({word.lower() for word in _SKILL_PRAISE_RE.findall(description)})
+    if praise:
+        errors.append(
+            f"description: take out `{'`, `'.join(praise)}`; say when to use the skill instead"
+        )
+    return errors
+
+
+def cmd_check_skill(args: argparse.Namespace) -> int:
+    folder = Path(args.folder)
+    errors = skill_errors(folder)
+    if errors:
+        print("The skill needs work:")
+        for error in errors:
+            print(f"- {error}")
+        return 1
+    print(f"OK: the name and description of `{folder.resolve().name}` follow the rules.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="claw", description="Lab helpers for the workshop shell.")
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="command")
 
     setup = subparsers.add_parser("setup", help="ask for the NVIDIA API key and install the course")
-    setup.add_argument("--force", action="store_true", help="run again even if already set up")
+    setup_mode = setup.add_mutually_exclusive_group()
+    setup_mode.add_argument("--force", action="store_true", help="run again even if already set up")
+    setup_mode.add_argument(
+        "--prepare",
+        action="store_true",
+        help="check this host and get it ready for NemoClaw's installer; installs nothing",
+    )
     setup.set_defaults(func=cmd_setup)
+
+    onboarded = subparsers.add_parser(
+        "setup-check", help="check that onboarding left the sandbox this course uses"
+    )
+    onboarded.set_defaults(func=cmd_setup_check)
 
     create = subparsers.add_parser("sandbox-create", help="create a sandbox and wait until Ready")
     create.add_argument("name")
@@ -597,6 +890,10 @@ def build_parser() -> argparse.ArgumentParser:
     check = subparsers.add_parser("check-fs-policy", help="grade the filesystem policy exercise")
     check.add_argument("file")
     check.set_defaults(func=cmd_check_fs_policy)
+
+    skill = subparsers.add_parser("check-skill", help="check a skill's name and description")
+    skill.add_argument("folder", help="the folder that holds SKILL.md")
+    skill.set_defaults(func=cmd_check_skill)
 
     for module_name in COMMAND_MODULES:
         try:

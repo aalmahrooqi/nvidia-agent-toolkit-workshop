@@ -342,7 +342,7 @@ def test_upsert_refuses_different_existing_entry_without_mutation(monkeypatch, t
 
     monkeypatch.setattr("shared.utils.policies.subprocess.run", fake_run)
 
-    with pytest.raises(RuntimeError, match="Refusing to replace existing"):
+    with pytest.raises(RuntimeError, match="Refusing to replace existing") as refusal:
         upsert_network_policies(
             "agent",
             {"nasa_apod": _apod_entry()},
@@ -350,6 +350,11 @@ def test_upsert_refuses_different_existing_entry_without_mutation(monkeypatch, t
             render=False,
         )
 
+    # The message reaches learners through `claw policy-add`, which has no Python arguments.
+    assert str(refusal.value) == (
+        "Refusing to replace existing network policy 'nasa_apod'; use another entry name, "
+        "or remove it first with `openshell policy update agent --remove-rule nasa_apod --wait`."
+    )
     assert calls == [["openshell", "policy", "get", "agent", "--base"]]
     assert not (tmp_path / "nasa-policy.yaml").exists()
 

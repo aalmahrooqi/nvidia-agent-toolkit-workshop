@@ -4,6 +4,9 @@ No network, no Docker and no real key. The stand-ins behave the way the pinned
 release documents, so these tests cover the script's own decisions: what it asks
 the installer for, when it refuses to run, and what it accepts as proof that a
 model answered. They do not prove anything about the real NemoClaw.
+
+The last section covers ``setup.sh --prepare``, which gets a host ready for a learner
+who runs the installer themselves, and never starts it.
 """
 
 import json
@@ -112,14 +115,34 @@ def host(tmp_path):
         "STUB_OPENSHELL_VERSION": OPENSHELL_VERSION,
         "NVIDIA_API_KEY": FAKE_KEY,
     }
-    for name in ("CLAW_FORCE_INSTALL", "CLAW_SKIP_INFERENCE", "STUB_UNAME", "STUB_NO_SANDBOX"):
+    # The last three are set in the workshop site's own shell, and `claw` follows them.
+    for name in (
+        "CLAW_FORCE_INSTALL",
+        "CLAW_SKIP_INFERENCE",
+        "STUB_UNAME",
+        "STUB_NO_SANDBOX",
+        "CLAW_COURSE_DIR",
+        "CLAW_PYTHON",
+        "CLAW_SANDBOX",
+    ):
         env.pop(name, None)
 
-    def run(status=HEALTHY, **overrides):
+    def run(status=HEALTHY, args=(), claw=False, **overrides):
         (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
+        # An override of None takes that variable out of the environment.
+        environment = {**env, **overrides}
+        command = [str(REPO_ROOT / "setup.sh")]
+        if claw:
+            # The way a lesson cell starts this script: `claw setup` (web/lab.py).
+            command = [str(REPO_ROOT / "web" / "bin" / "claw"), "setup"]
+            environment = {
+                "CLAW_PYTHON": sys.executable,
+                "CLAW_COURSE_DIR": str(REPO_ROOT),
+                **environment,
+            }
         return subprocess.run(
-            [str(REPO_ROOT / "setup.sh")],
-            env={**env, **overrides},
+            [*command, *args],
+            env={name: value for name, value in environment.items() if value is not None},
             capture_output=True,
             text=True,
             timeout=180,
@@ -312,15 +335,17 @@ def test_a_record_of_the_course_sandbox_is_left_for_the_installer_to_recover(hos
     assert "nemoclaw list" in result.stderr and "destroy --yes" in result.stderr
 
 
-def test_a_node_older_than_the_pinned_minimum_is_refused(host):
-    result = host(STUB_NODE_VERSION="v22.16.0")
+@pytest.mark.parametrize("args", [[], ["--prepare"]], ids=["full run", "prepare"])
+def test_a_node_older_than_the_pinned_minimum_is_refused(host, args):
+    result = host(args=args, STUB_NODE_VERSION="v22.16.0")
 
     assert result.returncode == 1
     assert "Node.js 22.16.0 is older than the required minimum" in result.stderr
     assert not (host.folder / "installer-env").exists()
 
 
-def test_install_directories_lose_group_and_world_write_access(host):
+@pytest.mark.parametrize("args", [[], ["--prepare"]], ids=["full run", "prepare"])
+def test_install_directories_lose_group_and_world_write_access(host, args):
     # A Node.js under the home directory, the way a version manager lays it out, with
     # every folder created group-writable (Ubuntu's default umask).
     prefix = host.home / "tools" / "versions" / "node"
@@ -339,7 +364,7 @@ def test_install_directories_lose_group_and_world_write_access(host):
     for folder in loose:
         folder.chmod(0o775)
 
-    result = host(STUB_NPM_PREFIX=str(prefix))
+    result = host(args=args, STUB_NPM_PREFIX=str(prefix))
 
     assert result.returncode == 0, result.stdout + result.stderr
     for folder in loose:
@@ -421,3 +446,154 @@ def test_on_linux_an_unsafe_npm_directory_under_home_still_stops_setup(host):
     assert result.returncode == 1
     assert f"    {host.home / 'node'}\n" in result.stderr
     assert not (host.folder / "installer-env").exists(), "the installer ran anyway"
+
+
+# ---- setup.sh --prepare -------------------------------------------------------
+# The first cell of the Setup lesson. The learner then runs NemoClaw's installer and
+# answers its wizard, so this mode stops before the installer and is given no key.
+
+PREPARE = ["--prepare"]
+
+
+def _installer_ran(host) -> bool:
+    return (host.folder / "installer-env").exists()
+
+
+def test_prepare_gets_a_fresh_host_ready_and_installs_nothing(host):
+    # The key here is one a full run refuses: this mode never looks at it. A model
+    # request, if this mode made one, would fail on this status.
+    result = host(status="this is not json", args=PREPARE, NVIDIA_API_KEY="not-a-key")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.endswith("\n==> This host is ready\nReady for the installer.\n")
+    # The same host checks as a full run, with the same lines.
+    for line in (
+        "OK: Docker daemon is answering",
+        "OK: uv is on PATH",
+        "OK: Python environment is ready",
+        "OK: Node.js 24.18.0 meets the minimum",
+    ):
+        assert line in result.stdout, line
+    said = result.stdout + result.stderr
+    assert "NVIDIA_API_KEY" not in said, "prepare has no use for the key"
+    assert not _installer_ran(host), "the installer ran"
+    # Nothing that follows the installer in a full run either. web/lab.py reads
+    # "Setup complete." as the sign of a finished full run.
+    for later in ("Installing NemoClaw", "Verifying the installed stack", "inference"):
+        assert later not in said, later
+    assert "Setup complete." not in said
+
+
+@pytest.mark.parametrize("args", [["--force"], ["--prepare", "now"], ["prepare"], [""]])
+def test_an_argument_setup_does_not_know_is_refused_before_anything_runs(host, args):
+    result = host(args=args)
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.count("\n") == 1, "one line"
+    assert "Usage: ./setup.sh [--prepare]" in result.stderr
+    assert not _installer_ran(host)
+
+
+def _another_release(host):
+    (host.folder / "nemoclaw-version").write_text("0.0.79\n", encoding="utf-8")
+    return {}, "NemoClaw 0.0.79 is installed"
+
+
+def _records_left_by_an_uninstall(host):
+    _record(host, "old")
+    return {}, "left sandbox records"
+
+
+def _other_sandboxes_and_no_course_sandbox(host):
+    (host.folder / "nemoclaw-version").write_text(f"{NEMOCLAW_VERSION}\n", encoding="utf-8")
+    _record(host, "my-assistant")
+    return {"STUB_NO_SANDBOX": "1"}, "other sandboxes on record"
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [_another_release, _records_left_by_an_uninstall, _other_sandboxes_and_no_course_sandbox],
+)
+def test_prepare_stops_where_a_full_run_stops_before_the_installer(host, arrange):
+    overrides, reason = arrange(host)
+
+    full = host(**overrides)
+    prepared = host(args=PREPARE, NVIDIA_API_KEY=None, **overrides)
+
+    assert prepared.returncode == full.returncode == 1
+    # Word for word what a full run says.
+    assert reason in prepared.stderr and prepared.stderr == full.stderr
+    assert "Ready for the installer." not in prepared.stdout
+    assert not _installer_ran(host)
+
+
+def test_prepare_honors_the_same_override_as_a_full_run_and_still_installs_nothing(host):
+    overrides, _ = _another_release(host)
+
+    result = host(args=PREPARE, NVIDIA_API_KEY=None, CLAW_FORCE_INSTALL="1", **overrides)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.endswith("Ready for the installer.\n")
+    assert not _installer_ran(host), "the installer ran"
+
+
+def test_prepare_says_so_when_the_course_sandbox_is_already_there(host):
+    # The pinned release and its `agent` sandbox: where a full run skips the install.
+    (host.folder / "nemoclaw-version").write_text(f"{NEMOCLAW_VERSION}\n", encoding="utf-8")
+
+    result = host(args=PREPARE, NVIDIA_API_KEY=None)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.endswith("\nAlready set up: the course sandbox exists.\n")
+    assert "Ready for the installer." not in result.stdout
+    assert "Setup complete." not in result.stdout
+    assert not _installer_ran(host)
+
+
+def test_prepare_reports_a_directory_the_installer_would_refuse(host):
+    # Found now, not minutes into the installer the learner is about to start.
+    prefix = _npm_prefix_outside_home(host)
+
+    result = host(args=PREPARE, NVIDIA_API_KEY=None, STUB_UNAME="Darwin")
+
+    assert result.returncode == 1
+    assert f"    {prefix}/bin\n" in result.stderr and "chmod go-w" in result.stderr
+    assert "Ready for the installer." not in result.stdout
+
+
+def test_the_setup_lessons_first_cell_prepares_the_host_through_claw(host):
+    """``claw setup --prepare`` as the cell runs it: this script, with the key held back."""
+    # The Setup lesson hands its cells the key the learner saved, so it is in this
+    # environment. The helper does not pass it on.
+    result = host(claw=True, args=PREPARE)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.endswith("\n==> This host is ready\nReady for the installer.\n")
+    assert "OK: Docker daemon is answering" in result.stdout
+    assert "NVIDIA_API_KEY" not in result.stdout + result.stderr
+    assert not _installer_ran(host), "the installer ran"
+    # A full run leaves these for the next `claw setup` to read. This one leaves nothing.
+    assert not (host.home / "claw-setup.log").exists()
+    assert not (host.home / ".claw-setup.pid").exists()
+
+    # Once the course sandbox is there, the cell says so and does not start the script.
+    (host.folder / "nemoclaw-version").write_text(f"{NEMOCLAW_VERSION}\n", encoding="utf-8")
+    again = host(claw=True, args=PREPARE)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert again.stdout == (
+        "Already set up: the course sandbox exists. Go to step 3 and confirm it.\n"
+    )
+
+
+def test_a_full_run_still_sets_up_a_host_that_was_prepared(host):
+    # The Setup lesson keeps `claw setup` as the way to set up without the wizard.
+    assert host(args=PREPARE, NVIDIA_API_KEY=None).returncode == 0
+    assert not _installer_ran(host)
+
+    result = host()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Loading NVIDIA_API_KEY" in result.stdout and "Setup complete." in result.stdout
+    asked = (host.folder / "installer-env").read_text(encoding="utf-8").split()
+    assert "NEMOCLAW_NON_INTERACTIVE=1" in asked and "key-present" in asked

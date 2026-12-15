@@ -70,7 +70,7 @@ def web_search(query):
     key = os.environ.get("TAVILY_API_KEY")
     response = httpx.post(
         "https://api.tavily.com/search",
-        headers={"Authorization": f"Bearer {key}"} if key else {},
+        headers={"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"},
         json={"query": query, "max_results": 3},
         timeout=30,
     )
@@ -111,7 +111,7 @@ ask for both at once. Your by-hand code handled exactly one tool call and then s
 ## 2. Ask the model to think out loud
 
 Add one field to the request format: a `thought`, where the model says why it wants the tool.
-This costs nothing and makes the agent's behavior readable.
+This costs a few extra tokens per step and makes the agent's behavior readable.
 
 ```python
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
@@ -131,7 +131,7 @@ When your answer uses a search result, include the URL it came from."""
 
 ## 3. Write the loop
 
-Read this carefully. It is short, and it is the centre of the whole course.
+Read this carefully. It is short, and it is the center of the whole course.
 
 ```python
 def run_agent(question, max_steps=6):
@@ -163,9 +163,9 @@ Each pass through the loop does what you did by hand:
 1. **Think.** Call the model with everything so far.
 2. **Decide.** If the reply is a plain answer, return it. Otherwise it is a tool request.
 3. **Act.** Run the tool.
-4. **Observe.** Add the result to the conversation, and go round again.
+4. **Observe.** Add the result to the conversation, and go around again.
 
-The model chooses how many times to go round. Your code only decides when it has to stop.
+The model chooses how many times to go around. Your code only decides when it has to stop.
 
 ## 4. Run it
 
@@ -184,7 +184,7 @@ Try one that mixes search and arithmetic:
 
 ```python
 answer = run_agent(
-    "How tall is Mount Everest in metres according to a web search, "
+    "How tall is Mount Everest in meters according to a web search, "
     "and what is that height divided by 3?"
 )
 print()
@@ -211,10 +211,10 @@ An agent is those four things. There is no fifth.
 task: "`run_agent` loops over tool calls and returns a final answer."
 python: |
   import inspect
-  assert callable(run_agent), "Run the cell that defines run_agent."
+  assert callable(globals().get("run_agent")), "Run the cell that defines run_agent."
   assert "max_steps" in inspect.signature(run_agent).parameters
-  assert "thought" in SYSTEM_PROMPT, "SYSTEM_PROMPT should ask for a thought."
-  assert isinstance(answer, str) and answer.strip(), "Run the cells in section 4."
+  assert "thought" in globals().get("SYSTEM_PROMPT", ""), "SYSTEM_PROMPT should ask for a thought."
+  assert isinstance(globals().get("answer"), str) and answer.strip(), "Run the cells in section 4."
   assert not answer.startswith("Stopped:"), "The agent hit its step limit. Run the cell again."
 hint: "Run every cell from the top. If a search step fails, add a Tavily key in the Web Search lesson; keys are shared across lessons."
 success: "You have a working agent: a model, tools, memory, and a loop."
@@ -228,8 +228,8 @@ Your agent works when everything goes well. Look at this line again:
 result = TOOLS[request["tool"]](**request.get("args", {}))
 ```
 
-It trusts the model to name a real tool, to pass the right arguments, and it trusts the tool
-not to fail. None of those is guaranteed.
+It trusts the model to name a real tool and to pass the right arguments, and it trusts the
+tool not to fail. None of those is guaranteed.
 
 ## Next
 

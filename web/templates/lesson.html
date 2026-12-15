@@ -6,10 +6,10 @@
   <title>{{ lesson.title }} · Agentic AI 101</title>
   <link rel="icon" type="image/png" href="{{ static_url('favicon.png') }}">
   <script src="{{ static_url('theme.js') }}"></script>
-  {% if lesson.shell %}<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">{% end %}
   <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
-<body data-lesson="{{ lesson.slug }}" data-kernel="{{ lesson.kernel }}"{% if not lesson.shell %} class="no-shell"{% end %}>
+<body data-lesson="{{ lesson.slug }}" data-kernel="{{ lesson.kernel }}" class="no-shell{% if lesson.shell %} has-terminal{% end %}">
+  <a class="skip" href="#lesson-title">Skip to lesson</a>
   <header class="topbar">
     <a class="brand" href="/"><img class="brand-logo logo-light" src="{{ static_url('nvidia-logo.png') }}" alt="NVIDIA" width="99" height="34"><img class="brand-logo logo-dark" src="{{ static_url('nvidia-logo-dark.png') }}" alt="NVIDIA" width="99" height="34"><span>Agentic AI 101</span></a>
     <nav class="steps" aria-label="Lesson order">
@@ -32,7 +32,7 @@
       <p class="eyebrow">
         {% if course %}{{ course.title }} · {% end %}Lesson {{ position }} of {{ total }}{% if lesson.minutes %} · about {{ lesson.minutes }} minutes{% end %}
       </p>
-      <h1>{{ lesson.title }}</h1>
+      <h1 id="lesson-title" tabindex="-1">{{ lesson.title }}</h1>
       {% if lesson.subtitle %}<p class="subtitle">{{ lesson.subtitle }}</p>{% end %}
 
       {% raw lesson.html %}
@@ -42,23 +42,37 @@
         {% if following %}<a href="/learn/{{ following.slug }}">{{ following.title }} →</a>{% else %}<a href="/">All courses →</a>{% end %}
       </nav>
     </article>
-
-    {% if lesson.shell %}
-    <aside class="shell" aria-label="Lab shell">
-      <div class="shell-bar">
-        <span class="shell-title">Lab shell</span>
-        <span id="shell-status" class="shell-status" role="status">connecting</span>
-        <button type="button" id="shell-reconnect" class="btn btn-quiet">New shell</button>
-      </div>
-      <div id="terminal"></div>
-    </aside>
-    {% end %}
   </main>
 
   {% if lesson.shell %}
-  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+  {# Closed until the reader opens it. app.js loads xterm and starts the shell only then. #}
+  <section id="terminal-drawer" class="terminal-drawer" aria-label="Terminal"
+           data-xterm-css="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css"
+           data-xterm-css-integrity="sha384-8Xk9wy/gzEDUKrXtrmCFa2bBuK3BpjpDuL/p0SeKQX19Khl/M+lHOgD/CyYf7efP"
+           data-xterm-js="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"
+           data-xterm-js-integrity="sha384-M169f14mRZOXm3hD/v2Ti0ThIT/RnAQagXA9nlE15yHAtrW19gdePJh/HaTzUOe/"
+           data-xterm-fit="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"
+           data-xterm-fit-integrity="sha384-iF+jqbuti4XlB64clWgFWYEscb+UnSRv3VgVikGYZu+otNFnSHr7y7NcKfBnGizn">
+    {# The open drawer's top edge. Dragging it, or the arrow keys, changes the terminal's height. #}
+    <div id="terminal-resize" class="terminal-resize" role="separator" tabindex="0"
+         aria-orientation="horizontal" aria-label="Terminal height" aria-controls="terminal-panel"
+         title="Drag to resize. Double-click to reset."></div>
+    <div class="terminal-bar">
+      <button type="button" id="terminal-toggle" class="terminal-toggle" aria-expanded="false" aria-controls="terminal-panel">Terminal</button>
+      <span class="terminal-hint">Optional. A shell on this machine, in your lab folder.</span>
+      <span id="shell-status" class="shell-status" role="status" hidden></span>
+      <button type="button" id="shell-reconnect" class="btn btn-quiet" hidden>New shell</button>
+    </div>
+    <div id="terminal-panel" class="terminal-panel" hidden>
+      <div id="terminal"></div>
+    </div>
+    <p id="terminal-keys" hidden>Shift+Escape leaves the terminal.</p>
+  </section>
   {% end %}
+
+  <p id="cell-keys" hidden>Shift+Enter runs the cell. Tab indents. Press Escape, then Tab, to leave the cell.</p>
+  <div id="announce" class="announce" role="status"></div>
+
   <script src="{{ static_url('app.js') }}"></script>
 </body>
 </html>

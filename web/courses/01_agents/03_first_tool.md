@@ -59,7 +59,7 @@ def call_model(messages):
 print(call_model([{"role": "user", "content": "What is the exact time right now?"}]))
 ```
 
-It either says it cannot know or it guesses. Both are the right behavior for a model, because
+It either says it cannot know or it guesses. Neither means the model is broken, because
 the time is not in its training data and not in your message. No amount of memory fixes this.
 The model needs information from outside itself.
 
@@ -208,14 +208,22 @@ print(reply)
 ```check
 task: "`calculate` is registered as a tool, described in the system prompt, and the model asked for it."
 python: |
+  for _name in ("TOOLS", "SYSTEM_PROMPT", "parse_tool_request", "reply"):
+      assert _name in globals(), "Run every cell from the top, in order."
   assert set(TOOLS) >= {"get_time", "calculate"}, f"TOOLS should hold both tools, got {sorted(TOOLS)}"
   assert "FIXME" not in SYSTEM_PROMPT, "Replace the FIXME line in SYSTEM_PROMPT."
   assert "calculate" in SYSTEM_PROMPT and "expression" in SYSTEM_PROMPT, "Describe calculate and its `expression` argument in SYSTEM_PROMPT."
   assert TOOLS["calculate"]("2 * (3 + 4)") == "14"
   assert parse_tool_request('{"tool": "calculate", "args": {"expression": "1+1"}}')["tool"] == "calculate"
   assert parse_tool_request("The answer is 4.") is None
-  request = parse_tool_request(reply)
-  assert request and request["tool"] == "calculate", f"The model did not ask for calculate. It said: {reply!r}"
+  _asked = parse_tool_request(reply)
+  assert _asked and _asked["tool"] == "calculate", (
+      f"The model did not ask for calculate. It said: {reply!r}"
+  )
+  assert isinstance(_asked.get("args"), dict) and "expression" in _asked["args"], (
+      "The request should pass an `expression` argument. Name it that way in your "
+      f"description. The model sent: {_asked.get('args')!r}"
+  )
 hint: "Add `\"calculate\": calculate` to TOOLS, and a line such as `- calculate: evaluate arithmetic; write powers with **. args: {\"expression\": \"2 * (3 + 4)\"}` to the prompt."
 success: "The model now chooses between two tools, and your code is ready to run either."
 ```
@@ -251,7 +259,7 @@ print(reply)
 
 Notice that `calculate` refuses anything except digits and arithmetic symbols before it
 evaluates. The expression comes from the model, and a tool should never trust its input. You
-will see why that matters in the last lesson.
+will see why that matters in the final lesson.
 
 ## What you have
 
