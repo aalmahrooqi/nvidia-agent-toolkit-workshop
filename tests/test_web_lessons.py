@@ -63,7 +63,7 @@ case "$1 $2" in
         printf '%s\\n' "$STUB_SKILL_INFO" ;;
       # A host the lab policy does not list: curl fails at the proxy.
       *api.openai.com*) [ "${STUB_OPENAI_REACHABLE:-0}" = 1 ] || exit 56 ;;
-      *inference-api.nvidia.com/v1/models*) printf '%s' "${STUB_MODELS_STATUS:-200}" ;;
+      *integrate.api.nvidia.com/v1/models*) printf '%s' "${STUB_MODELS_STATUS:-200}" ;;
       *httpbin.org*) printf '%s' "${STUB_HTTPBIN_STATUS-200}" ;;
       *KEY=*) echo "KEY=${STUB_SANDBOX_KEY-openshell:resolve:env:v1_NVIDIA_INFERENCE_API_KEY}" ;;
       *) echo "${STUB_WHOAMI:-sandbox}" ;;
@@ -1185,7 +1185,7 @@ def test_setup_rejects_a_value_that_is_not_a_key(setup_env, monkeypatch, capsys)
     monkeypatch.setattr(lab.subprocess, "Popen", lambda *a, **k: pytest.fail("setup.sh started"))
 
     assert lab.main(["setup"]) == 1
-    assert "does not look like an API key" in capsys.readouterr().out
+    assert "not an nvapi- key" in capsys.readouterr().out
     assert not (setup_env / "claw-setup.log").exists()
 
 
@@ -1280,7 +1280,7 @@ def test_setup_in_a_cell_rejects_a_malformed_key(setup_env, monkeypatch, capsys)
     monkeypatch.setenv("NVIDIA_API_KEY", "not-a-key")
 
     assert lab.main(["setup"]) == 1
-    assert "does not look like an API key" in capsys.readouterr().out
+    assert "not an nvapi- key" in capsys.readouterr().out
 
 
 # ---- claw setup --prepare ---------------------------------------------------

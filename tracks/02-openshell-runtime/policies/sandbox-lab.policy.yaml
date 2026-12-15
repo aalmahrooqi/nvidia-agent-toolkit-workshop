@@ -26,12 +26,12 @@ network_policies:
   nvidia:
     name: nvidia
     endpoints:
-      - host: inference-api.nvidia.com
+      - host: integrate.api.nvidia.com
         port: 443
         protocol: rest
         enforcement: enforce
         rules:
-          - allow: { method: POST, path: "/v1/responses" }
+          - allow: { method: POST, path: "/v1/chat/completions" }
           - allow: { method: GET, path: "/v1/models" }
     binaries:
       - { path: /usr/local/bin/openclaw }

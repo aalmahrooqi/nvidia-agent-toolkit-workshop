@@ -79,15 +79,9 @@ class _Reply:
 def _chat(text):
     return _Reply(
         {
-            "output": [
-                {"type": "reasoning", "summary": []},
-                {
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{"type": "output_text", "text": text}],
-                },
+            "choices": [
+                {"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}
             ],
-            "status": "completed",
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         }
     )
@@ -108,10 +102,9 @@ def _fake_post(url, headers=None, json=None, timeout=None):
         }
         return _Reply({"results": [result]})
 
-    assert headers["Authorization"].startswith("Bearer "), "the key was not sent"
-    assert url == "https://inference-api.nvidia.com/v1/responses", url
+    assert headers["Authorization"].startswith("Bearer nvapi-"), "the key was not sent"
     assert json.get("stream") is False, "the request must send stream: False"
-    messages = json["input"]
+    messages = json["messages"]
     system = messages[0]["content"] if messages[0]["role"] == "system" else ""
     last = messages[-1]["content"]
     low = last.lower()

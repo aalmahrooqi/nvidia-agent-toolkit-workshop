@@ -33,19 +33,8 @@ from datetime import datetime
 
 import httpx
 
-API_URL = "https://inference-api.nvidia.com/v1/responses"
+API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
-
-def output_text(data):
-    """Join the text of every message in a Responses API reply."""
-    return "".join(
-        part.get("text", "")
-        for item in data.get("output", [])
-        if item.get("type") == "message"
-        for part in item.get("content", [])
-        if part.get("type") == "output_text"
-    )
 
 
 def call_model(messages):
@@ -55,15 +44,15 @@ def call_model(messages):
         headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
         json={
             "model": MODEL,
-            "input": messages,
+            "messages": messages,
             "temperature": 0.2,
-            "max_output_tokens": 4096,
+            "max_tokens": 4096,
             "stream": False,
         },
         timeout=120,
     )
     response.raise_for_status()
-    return output_text(response.json())
+    return response.json()["choices"][0]["message"]["content"] or ""
 
 
 def get_time():

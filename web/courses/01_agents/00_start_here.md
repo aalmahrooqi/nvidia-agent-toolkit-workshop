@@ -63,13 +63,13 @@ print("Hey, welcome to the course!)
 ## Your NVIDIA API key
 
 The model you will talk to is hosted by NVIDIA. Your own code sends the requests, so it needs
-an API key. The presenter will provide you a key. Paste it here:
+your API key. Generate an API key from [build.nvidia.com](https://build.nvidia.com). Paste it here:
 
 ```key
 name: NVIDIA_API_KEY
 label: NVIDIA API key
-placeholder: Paste the key from the presenter
-hint: The presenter will provide you a key. The site keeps it in memory for this browser until the site restarts, never writes it to disk, and hands it to your Python cells as the `NVIDIA_API_KEY` environment variable.
+placeholder: nvapi-...
+hint: Get one free at build.nvidia.com. The site keeps it in memory for this browser until the site restarts, never writes it to disk, and hands it to your Python cells as the `NVIDIA_API_KEY` environment variable.
 ```
 
 Confirm your cells can see it. This prints whether the key is set, never the key itself:
@@ -86,7 +86,7 @@ You can view all the models that are available to you:
 import requests
 
 response = requests.get(
-    "https://inference-api.nvidia.com/v1/models",
+    "https://integrate.api.nvidia.com/v1/models",
     headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
     timeout=30,
 )
@@ -99,7 +99,7 @@ response.raise_for_status()
 task: "Your Python cells can see `NVIDIA_API_KEY`."
 python: |
   import os
-  assert len(os.environ.get("NVIDIA_API_KEY", "")) >= 16, "The key is not set yet. Paste it in the field above and press Save."
+  assert os.environ.get("NVIDIA_API_KEY", "").startswith("nvapi-"), "The key is not set yet. Paste it in the field above and press Save."
 hint: "Paste the key into the field above and press Save, then run the check again. If the site was restarted, the key has to be entered again."
 success: "The key is in place. You are ready to call a model."
 ```

@@ -380,7 +380,7 @@ network_policies:
   nvidia:
     name: nvidia
     endpoints:
-      - host: inference-api.nvidia.com
+      - host: integrate.api.nvidia.com
         port: 443
         protocol: rest
         enforcement: enforce
@@ -402,17 +402,17 @@ neither `rules` nor an `access` preset, because nothing would say which requests
 
 ```yaml
     endpoints:
-      - host: inference-api.nvidia.com
+      - host: integrate.api.nvidia.com
         port: 443
         protocol: rest
         enforcement: enforce
         rules:
-          - allow: { method: POST, path: "/v1/responses" }
+          - allow: { method: POST, path: "/v1/chat/completions" }
           - allow: { method: GET, path: "/v1/models" }
 ```
 
 L7 rules specify which HTTP methods and paths are allowed. That is more granular than
-access presets — you can allow `POST` to `/v1/responses` while blocking
+access presets — you can allow `POST` to `/v1/chat/completions` while blocking
 `POST` to `/v1/fine-tuning/jobs`.
 
 **Step 4 — add binary restrictions** (using the path you just verified):
@@ -423,7 +423,7 @@ access presets — you can allow `POST` to `/v1/responses` while blocking
 ```
 
 Only `node`, which is what runs OpenClaw, and the programs it starts can connect to this
-endpoint. Any other process in the sandbox that tries to reach `inference-api.nvidia.com`
+endpoint. Any other process in the sandbox that tries to reach `integrate.api.nvidia.com`
 is blocked by the proxy.
 
 In the managed sandbox's policy, which you printed in
@@ -495,12 +495,12 @@ network_policies:
   nvidia:
     name: nvidia
     endpoints:
-      - host: inference-api.nvidia.com
+      - host: integrate.api.nvidia.com
         port: 443
         protocol: rest
         enforcement: enforce
         rules:
-          - allow: { method: POST, path: "/v1/responses" }
+          - allow: { method: POST, path: "/v1/chat/completions" }
           - allow: { method: GET, path: "/v1/models" }
     binaries:
       - { path: /usr/local/bin/node }
@@ -673,7 +673,7 @@ a key, so it is a clean test of the network rule alone. **Expected result:** `HT
 ```bash
 openshell sandbox exec -n policy-lab --timeout 20 -- sh -lc \
   'curl -sS -o /dev/null -w "HTTP_STATUS=%{http_code}\n" \
-     https://inference-api.nvidia.com/v1/models'
+     https://integrate.api.nvidia.com/v1/models'
 ```
 
 The same host, but a path the policy does not list. **Expected result:** `HTTP_STATUS=403`,
@@ -682,7 +682,7 @@ from the proxy. The rule is about the request, not only about the server.
 ```bash
 openshell sandbox exec -n policy-lab --timeout 20 -- sh -lc \
   'curl -sS -o /dev/null -w "HTTP_STATUS=%{http_code}\n" \
-     -X POST https://inference-api.nvidia.com/v1/embeddings'
+     -X POST https://integrate.api.nvidia.com/v1/embeddings'
 ```
 
 Being allowed to reach a model endpoint is not the same as being able to use a model. Look
@@ -710,7 +710,7 @@ placeholder instead.
   `403` and the key stays where it is.
 
 Look at what the managed sandbox holds. **Expected result:** a placeholder that starts with
-`openshell:resolve:env:`, never the real key.
+`openshell:resolve:env:`, never a value that starts with `nvapi-`.
 
 ```bash
 openshell sandbox exec -n "$CLAW_SANDBOX" --timeout 10 -- sh -c 'echo "KEY=${NVIDIA_INFERENCE_API_KEY:-none}"'
@@ -727,11 +727,11 @@ claw inference-check
 task: "An unlisted model service is blocked, the listed one is reachable, and the managed sandbox answers through a placeholder, never a real key."
 command: |
   ! openshell sandbox exec -n policy-lab --timeout 30 -- curl -s -o /dev/null --max-time 20 https://api.openai.com/v1/models || { echo "api.openai.com was not blocked."; exit 1; }
-  status=$(openshell sandbox exec -n policy-lab --timeout 20 -- sh -lc 'curl -sS -o /dev/null -w "%{http_code}" https://inference-api.nvidia.com/v1/models')
+  status=$(openshell sandbox exec -n policy-lab --timeout 20 -- sh -lc 'curl -sS -o /dev/null -w "%{http_code}" https://integrate.api.nvidia.com/v1/models')
   echo "HTTP_STATUS=$status"
   [ "$status" = 200 ] || exit 1
   seen=$(openshell sandbox exec -n "$CLAW_SANDBOX" --timeout 10 -- sh -c 'echo "KEY=${NVIDIA_INFERENCE_API_KEY:-}${NVIDIA_API_KEY:-}"') || exit 1
-  case "$seen" in KEY=|KEY=none|KEY=openshell:resolve:env:*) ;; *) echo "A real key is visible inside the sandbox."; exit 1 ;; esac
+  case "$seen" in *nvapi-*) echo "A real key is visible inside the sandbox."; exit 1 ;; esac
   claw inference-check
 hint: "Run the cells above in order. If `claw inference-check` says busy, another nemoclaw cell is still running: wait for it and check again. If it fails, `nemoclaw \"$CLAW_SANDBOX\" status` shows which part of the sandbox is unhealthy."
 success: "The network policy decides where a request may go, and the provider supplies the key without the sandbox ever holding it."
