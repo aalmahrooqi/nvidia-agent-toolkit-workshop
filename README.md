@@ -142,7 +142,7 @@ uv run python -m web.server --dev
   restarts. They are never written to disk or sent back. They reach that browser's Python cells,
   unless the lesson's front matter narrows them with `keys` (`keys: []` gives none), and
   shell cells only on a lesson that lists them under `keys`. Course 1
-  needs an NVIDIA API key; a Tavily key is optional.
+  needs an NVIDIA API key and a Tavily key.
 - **Course 2 setup happens in the page.** Its Setup lesson runs NemoClaw's installer in the
   page's terminal, and the learner answers its onboarding wizard there. The lesson also keeps
   a key field and a cell that runs `setup.sh` with no questions, so running `./setup.sh`

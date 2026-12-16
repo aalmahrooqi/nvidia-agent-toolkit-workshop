@@ -158,7 +158,7 @@ python: |
   assert "thought" in globals().get("SYSTEM_PROMPT", ""), "Run the cell in section 2."
   assert isinstance(globals().get("answer"), str) and answer.strip(), "Run the cells in section 4."
   assert not answer.startswith("Stopped:"), "The agent hit its step limit. Run the cell again."
-hint: "Run every cell from the top. If a search step fails, add a Tavily key in the Web Search lesson; keys are shared across lessons."
+hint: "Run every cell from the top. If a search step fails, check that your Tavily key is saved in the Web Search lesson; keys are shared across lessons."
 success: "You have a working agent: a model, tools, memory, and a loop."
 ```
 

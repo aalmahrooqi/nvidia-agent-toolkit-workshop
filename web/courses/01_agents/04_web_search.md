@@ -42,15 +42,15 @@ know about anything newer, and it may not tell you that. In business settings, t
 "hallucination" usually looks like: not wild invention, but a confident answer that used to
 be true.
 
-## 2. A search key (optional)
+## 2. A search key
 
-The search tool uses [Tavily](https://tavily.com), a search service built for AI agents. It
-allows a few searches without a key, which may be enough for this lesson. A free key from
-app.tavily.com lets you search more.
+The search tool uses [Tavily](https://tavily.com), a search service built for AI agents. To
+use it you need a Tavily API key. Get a free one at app.tavily.com, paste it here and press
+**Save**:
 
 ```key
 name: TAVILY_API_KEY
-label: Tavily API key (optional)
+label: Tavily API key
 placeholder: tvly-...
 optional: true
 hint: Free at app.tavily.com. Like the NVIDIA key, it stays in the site's memory for this browser until the site restarts.
@@ -70,7 +70,8 @@ from workshop import web_search
 print(web_search("newest stable Python version release date"))
 ```
 
-If you get an error mentioning `401` or `429`, add a Tavily key above and run the cell again.
+If you get an error mentioning `401` or `429`, your Tavily key is missing or wrong: save it
+above and run the cell again.
 
 ## 4. Give it to the model
 
@@ -121,10 +122,23 @@ result = tool(request["input"])
 messages.append({"role": "assistant", "content": reply})
 messages.append({"role": "user", "content": "Tool result: " + result})
 
+# For the final answer, swap the rules (the first message) for ones that offer no tools,
+# so the model has to answer from the search results it already has
+messages[0] = {
+    "role": "system",
+    "content": "Answer the user's question in plain text, using the search results in the "
+    "conversation. Include the web address your answer came from.",
+}
+
 # Ask the model again, now with the search results in front of it
 answer = call_model(messages)
 print(answer)
 ```
+
+Why swap the rules? With its tools still on offer, the model often asks for a second search
+to double-check, instead of answering. That is a sensible instinct, but here you are running
+one tool by hand, so there is nobody to run the second one. The next lesson fixes that
+properly.
 
 Now the answer comes from web pages that exist today, and it tells you which ones. This is
 called **grounding**: instead of recalling facts from memory, the model reads facts you put
@@ -142,8 +156,8 @@ python: |
   assert "web_search" in TOOLS, "Run the first cell in section 4."
   assert request and request.get("tool") == "web_search", "The model did not ask for web_search. Run the cells in section 4 again."
   assert isinstance(globals().get("answer"), str) and answer.strip(), "Run the last cell in section 4."
-  assert read_tool_request(answer) is None, "The model asked for another tool instead of answering. Run the last two cells in section 4 again."
-hint: "Run the cells in section 4 in order. If the search itself fails, add a Tavily key in section 2."
+  assert read_tool_request(answer) is None, "The model asked for another tool instead of answering, so `answer` holds a request, not an answer. Run the last two cells in section 4 again."
+hint: "Run the cells in section 4 in order. If the search itself fails, check that your Tavily key is saved in section 2."
 success: "The model answered from live search results instead of its training data."
 ```
 
