@@ -1,13 +1,14 @@
 ---
 title: "A Bare LLM"
-subtitle: "One request in, one reply out"
-minutes: 15
+subtitle: "Text in, text out"
+minutes: 10
 kernel: python
 ---
 
-An agent is built around a large language model (LLM). Before adding anything to it, look at
-what a model is on its own: a service that takes text and returns text. That is the entire
-interface. Everything else in this course is code you write around it.
+Every AI agent is built around a **large language model** (LLM), the kind of AI behind
+ChatGPT. Before adding anything to it, look at what a model does on its own: you send it
+text, and it sends text back. That is all it does. Everything else in this course is built
+around that one simple exchange.
 
 ```agent-map
 step: llm
@@ -15,167 +16,120 @@ step: llm
 
 ## What you will do
 
-- Send one request to a hosted model and read the raw response
-- Wrap that request in a small function, `call_model`
-- Use a system prompt to change how the model behaves
+- Send one question to an AI model, and see what comes back
+- Use a shortcut, `call_model`, to ask questions in one line
+- Use a **system prompt** to change how the model behaves
 
-## 1. Send one request
+## 1. Send one question
 
-Calling a model is an ordinary HTTP request. There is a URL, your API key in a header, and a
-JSON body that names the model and carries a list of **messages**.
+The model runs on NVIDIA's servers. Asking it something is like sending a letter to a web
+address: the letter says who you are (your key), which model you want, and your question.
+Read the comments, then run the cell:
 
 ```python
-import os
+import os     # lets us read the key you saved on the Start Here page
+import httpx  # lets us send requests over the internet
 
-import httpx
-
-API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
+# Send our question to NVIDIA's model service
 response = httpx.post(
-    API_URL,
-    headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
+    "https://integrate.api.nvidia.com/v1/chat/completions",               # where to send it
+    headers={"Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"]},  # who we are
     json={
-        "model": MODEL,
-        "messages": [{"role": "user", "content": "Say hello in five words."}],
-        "max_tokens": 4096,
-        "stream": False,
+        "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",                # which model
+        "messages": [                                                     # our question
+            {"role": "user", "content": "Say hello in five words."},
+        ],
+        "max_tokens": 4096,                                               # the longest answer allowed
+        "stream": False,                                                  # send the whole answer at once
     },
-    timeout=120,
+    timeout=120,                                                          # wait up to 2 minutes
 )
-print(f"Response HTTP status: {response.status_code}")
+
+# Show everything that came back
+response.json()
 ```
 
-`200` means it worked. If you see `401`, the key is wrong: go back to
-[Start Here](/learn/start-here) and save it again.
+That is the model's full reply. It is a lot, but only two parts matter:
 
-## 2. Read the raw response
-
-Look at everything that came back before hiding it behind a function:
-
-```python
-data = response.json()
-data
-```
-
-Three parts matter:
-
-| Field | What it is |
+| Part | What it is |
 |---|---|
-| `choices[0].message.content` | The model's reply. This is the text you want. |
-| `choices[0].finish_reason` | Why it stopped. `stop` means it finished; `length` means it ran out of `max_tokens`. |
-| `usage` | How many tokens went in and came out. Tokens are pieces of words, and they are what you pay for. |
+| `choices` | What the model wrote. Look for `content`: that is the answer. Some models also write down their thinking first, in a part marked `reasoning_content`. |
+| `usage` | How many **tokens** (pieces of words) went in and came out. Tokens are what you pay for. |
 
-Some models think before they answer. If you see a `reasoning_content` field next to
-`content`, that is the model's reasoning, and `content` is still the answer.
+## 2. A shortcut
 
-Pull the reply out:
-
-```python
-data["choices"][0]["message"]["content"]
-```
-
-## 3. Wrap it in a function
-
-You will make this call many times, so give it a name. `call_model` takes a list of messages
-and returns the reply text. This one function is the only place in the whole course that
-talks to the model.
+Nobody wants to write all of that for every question. `call_model` is a ready-made shortcut
+that does the same thing, and gives back only the answer text.
 
 ```python
-def call_model(messages):
-    """Send messages to the model and return its reply as text."""
-    response = httpx.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4096,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
-```
+# Bring in the shortcut from the workshop's helper file
+from workshop import call_model
 
-`temperature` controls randomness. A low value such as `0.2` makes replies more repeatable,
-which is what you want while learning.
-
-Try it:
-
-```python
+# Ask a question, and print the answer
 reply = call_model([{"role": "user", "content": "Name three planets."}])
 print(reply)
 ```
 
-## 4. Steer it with a system prompt
+Notice how the question is written:
 
-Each message has a **role**. So far you have used `user`, which is you. A `system` message
-comes first and sets the rules the model should follow for the whole conversation.
+- `role` says who is speaking. `user` means you.
+- `content` is what they say.
+
+A conversation is a list of these messages, inside square brackets `[ ]`. You will see this
+shape in every lesson.
+
+## 3. Steer it with a system prompt
+
+There is a second kind of message. A `system` message goes first and sets the rules for the
+whole conversation: the model's role, its tone, what it must and must not do. This is how
+businesses turn a general model into a customer service agent or a contract reviewer.
 
 ```python
 messages = [
+    # The rules for the whole conversation
     {"role": "system", "content": "You are a pirate. Answer in one short sentence."},
+    # The question
     {"role": "user", "content": "Name three planets."},
 ]
+
 print(call_model(messages))
 ```
 
-Same question, different behavior. The system prompt is how you will later tell the model
-which tools it has and how to ask for them.
-
-## Your turn
-
-Add a system message to this cell that makes the model reply with **exactly one word**, and
-a user message with a question such as *"What is the capital of Egypt?"*, then run it:
+Same question, different behavior. One more, with a strict rule:
 
 ```python
-messages = [
-    # TODO: ADD SYSTEM AND USER MESSAGES
-]
-one_word = call_model(messages)
-print(one_word)
-```
-
-```check
-task: "`call_model` works, and `one_word` holds a one-word answer."
-python: |
-  assert "API_URL" in globals() and "MODEL" in globals(), "Run every cell from the top, in order."
-  assert callable(globals().get("call_model")), "Run the cell that defines call_model."
-  assert isinstance(globals().get("reply"), str) and reply.strip(), (
-      "Run the 'Name three planets' cell first."
-  )
-  assert isinstance(globals().get("messages"), list), (
-      "Run the cell in section 4, then the Your turn cell."
-  )
-  roles = [message.get("role") if isinstance(message, dict) else None for message in messages]
-  assert roles == ["system", "user"], f"`messages` should hold a system message, then a user message. It has these roles: {roles}"
-  assert all(str(message.get("content", "")).strip() for message in messages), "Both messages need some content."
-  assert isinstance(globals().get("one_word"), str), (
-      "Run the Your turn cell so that it sets one_word."
-  )
-  assert len(one_word.strip().split()) == 1, f"Expected one word, got: {one_word!r}"
-hint: 'Put a `system` message first, for example `{"role": "system", "content": "Answer with exactly one word and no punctuation."}`, then a `user` message with your question. If the model still adds words, make the instruction firmer.'
-success: "You sent requests to a model and shaped its behavior with a system prompt."
-```
-
-```solution
 messages = [
     {"role": "system", "content": "Answer with exactly one word and no punctuation."},
     {"role": "user", "content": "What is the capital of Egypt?"},
 ]
+
 one_word = call_model(messages)
 print(one_word)
 ```
 
+Feel free to change the text inside the quotes and run a cell again, to try your own rules
+and questions. Later in the course, the system prompt is also where you will tell the model
+which tools it can use.
+
+```check
+task: "You asked the model questions, and it followed the one-word rule."
+python: |
+  assert callable(globals().get("call_model")), "Run the cell in section 2."
+  assert isinstance(globals().get("reply"), str) and reply.strip(), "Run the cell in section 2."
+  assert isinstance(globals().get("one_word"), str), "Run the one-word cell in section 3."
+  assert len(one_word.strip().split()) == 1, (
+      f"Expected one word, got: {one_word!r}. Run the one-word cell again."
+  )
+hint: "Run every cell from the top, in order. If the model answers with more than one word, run the last cell again."
+success: "You talked to a model and changed its behavior with a system prompt."
+```
+
 ## What you have
 
-A function that sends text to a model and returns text. It is about fifteen lines, and it is
-everything a "bare LLM" can do.
+A way to send text to a model and get its answer back. That is everything a model can do on
+its own: no memory, no internet, no actions. Just text in, text out.
 
-It has a serious limit, which you are about to run into.
+That has a serious limit, which you are about to run into.
 
 ## Next
 

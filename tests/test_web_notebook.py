@@ -575,7 +575,7 @@ class TestCoursePages(_SiteCase):
 
     def test_home_gives_each_course_its_lesson_count_and_time(self):
         body = self.fetch("/").body.decode()
-        assert "Course 1 · 8 lessons · about 2h 5m</p>" in body
+        assert "Course 1 · 8 lessons · about 1h 35m</p>" in body
         # Whole hours are printed with no "0m".
         assert "Course 2 · 7 lessons · about 3h</p>" in body
 

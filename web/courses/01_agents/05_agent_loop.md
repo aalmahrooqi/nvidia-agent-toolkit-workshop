@@ -1,13 +1,13 @@
 ---
 title: "The Agent Loop"
 subtitle: "Think, act, look at the result, repeat"
-minutes: 20
+minutes: 15
 kernel: python
 ---
 
-So far you have run each tool call by hand: call the model, read its request, run the tool,
-call the model again. In this lesson you put those steps in a loop. That loop is what the
-word "agent" means.
+So far you have run each tool by hand: ask the model, read its request, run the tool, ask the
+model again. In this lesson the code repeats those steps by itself, as many times as the
+model needs. That repetition, a **loop**, is what makes something an agent.
 
 ```agent-map
 step: loop
@@ -16,86 +16,17 @@ step: loop
 ## What you will do
 
 - Ask a question that needs more than one tool
-- Write `run_agent`, a loop that keeps going until the model has an answer
-- Have the model explain each step, which gives you the pattern known as ReAct
+- Read `run_agent`, a loop that keeps going until the model has an answer
+- Watch the agent explain each step as it goes
 
 ## Setup
 
-The model call, three tools, and the parser, as you left them:
-
 ```python
-import json
-import os
-import re
-from datetime import datetime
+# The shortcut to the model, the three tools, and the helper that reads tool requests
+from workshop import call_model, get_time, calculate, web_search, read_tool_request
 
-import httpx
-
-API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
-
-def call_model(messages):
-    """Send messages to the model and return its reply as text."""
-    response = httpx.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4096,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
-
-
-def get_time():
-    """The current local date and time."""
-    return datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
-
-
-def calculate(expression):
-    """Evaluate arithmetic such as '17 * (4 + 9)'."""
-    if not re.fullmatch(r"[0-9+\-*/(). ]+", expression):
-        raise ValueError("only numbers and + - * / ( ) are allowed")
-    return str(eval(expression, {"__builtins__": {}}))
-
-
-def web_search(query):
-    """Search the web and return the top results as text."""
-    key = os.environ.get("TAVILY_API_KEY")
-    response = httpx.post(
-        "https://api.tavily.com/search",
-        headers={"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"},
-        json={"query": query, "max_results": 3},
-        timeout=30,
-    )
-    response.raise_for_status()
-    results = response.json().get("results", [])
-    if not results:
-        return "No results found."
-    return "\n\n".join(
-        f"{item['title']}\n{item['url']}\n{item['content'][:400]}" for item in results
-    )
-
-
+# The menu of tools
 TOOLS = {"get_time": get_time, "calculate": calculate, "web_search": web_search}
-
-
-def parse_tool_request(reply):
-    """Return the tool request in a reply as a dict, or None if it is a plain answer."""
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
-        return None
-    try:
-        request = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
-    return request if isinstance(request, dict) and "tool" in request else None
 ```
 
 ## 1. A question that needs two steps
@@ -104,83 +35,96 @@ def parse_tool_request(reply):
 What year is it, and what is that year to the power of 3?
 ```
 
-Answering takes two tools in order: `get_time` to learn the year, then `calculate` with the
-number it found. The second request depends on the result of the first, so the model cannot
-ask for both at once. Your by-hand code handled exactly one tool call and then stopped.
+To answer, the model needs two tools, one after the other: `get_time` to find out the year,
+then `calculate` using that year. It cannot ask for both at once, because it does not know
+the year until the first tool answers. Running tools by hand, one at a time, does not scale.
 
 ## 2. Ask the model to think out loud
 
-Add one field to the request format: a `thought`, where the model says why it wants the tool.
-This costs a few extra tokens per step and makes the agent's behavior readable.
+One addition to the request format: a `thought`, where the model says *why* it wants the
+tool. It costs a few extra tokens, and it lets you follow the agent's reasoning.
 
 ```python
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 
-To use a tool, reply with ONLY a JSON object and nothing else:
-{"thought": "<why you need this tool>", "tool": "<tool name>", "args": {<arguments>}}
+To use a tool, reply with ONLY this, and nothing else:
+{"thought": "<why you need this tool>", "tool": "<tool name>", "input": "<text for the tool>"}
 
 Tools:
-- get_time: the current local date and time. args: {}
-- calculate: evaluate arithmetic; write powers with **. args: {"expression": "2 * (3 + 4)"}
-- web_search: search the web for current information. args: {"query": "..."}
+- get_time: today's date and the time right now. input: ""
+- calculate: work out a sum; write powers with **. input: "2 * (3 + 4)"
+- web_search: search the web for current information. input: "what to search for"
 
 Use one tool at a time. After each tool result, decide whether you need another tool.
 When you have everything you need, reply with the final answer in plain text.
-When your answer uses a search result, include the URL it came from."""
+When your answer uses a search result, include the web address it came from."""
 ```
 
-## 3. Write the loop
+## 3. The loop
 
-Read this carefully. It is short, and it is the center of the whole course.
+This is the heart of the whole course. It is the same steps you did by hand, repeated up to
+`max_steps` times. Read the comments, then run it:
 
 ```python
 def run_agent(question, max_steps=6):
-    """Answer a question, using tools as many times as the model asks for them."""
+
+    # The conversation starts with the rules and the question
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
-    for step in range(1, max_steps + 1):
+
+    # Repeat the steps below, at most max_steps times
+    for step in range(max_steps):
+
+        # THINK: send the conversation to the model, and see what it wants to do
         reply = call_model(messages)
-        request = parse_tool_request(reply)
+        request = read_tool_request(reply)
 
+        # FINISHED? If the model gave a normal answer instead of a request, we are done
         if request is None:
-            return reply  # a plain answer: the agent is finished
+            return reply
 
-        result = TOOLS[request["tool"]](**request.get("args", {}))
-        print(f"step {step}: {request.get('thought', '')}")
-        print(f"   action: {request['tool']}({request.get('args', {})})")
-        print(f"   result: {str(result)[:200]}")
+        # ACT: look up the tool the model asked for, and run it
+        tool = TOOLS[request["tool"]]
+        result = tool(request["input"])
 
+        # Show what happened in this step
+        print("Step", step + 1, "| Thought:", request["thought"])
+        print("       | Action: ", request["tool"], request["input"])
+        print("       | Result: ", result[:200])
+
+        # OBSERVE: add the request and the result to the conversation, then go around again
         messages.append({"role": "assistant", "content": reply})
-        messages.append({"role": "user", "content": f"Tool result: {result}"})
+        messages.append({"role": "user", "content": "Tool result: " + result})
 
+    # If we get here, the model never finished
     return "Stopped: the step limit was reached before the agent finished."
 ```
 
-Each pass through the loop does what you did by hand:
+In plain words, each time around the loop:
 
-1. **Think.** Call the model with everything so far.
-2. **Decide.** If the reply is a plain answer, return it. Otherwise it is a tool request.
-3. **Act.** Run the tool.
+1. **Think.** Send the model everything so far, and ask what to do next.
+2. **Finished?** If it gave a normal answer, stop and return it.
+3. **Act.** Otherwise, run the tool it asked for.
 4. **Observe.** Add the result to the conversation, and go around again.
 
-The model chooses how many times to go around. Your code only decides when it has to stop.
+The model decides how many times to go around. Your code only sets the maximum.
 
 ## 4. Run it
 
 ```python
 answer = run_agent("What year is it, and what is that year to the power of 3?")
 print()
-print(answer)
+print("Answer:", answer)
 ```
 
-Read the trace. The model got the date, read the year out of the result, and only then asked
-for the calculation, using a number it did not know when the question was asked. Nobody wrote
-that plan. It came from the loop giving the model a chance to look at each result before
-deciding what to do next.
+Read the steps it printed. The model got the date, picked the year out of it, and only then
+asked for the calculation, using a number it did not have when you asked the question. Nobody
+wrote that plan. It came from the loop giving the model a chance to look at each result
+before deciding what to do next.
 
-Try one that mixes search and arithmetic:
+Try one that mixes a search with a calculation:
 
 ```python
 answer = run_agent(
@@ -188,32 +132,30 @@ answer = run_agent(
     "and what is that height divided by 3?"
 )
 print()
-print(answer)
+print("Answer:", answer)
 ```
 
 ## What you just built
 
-This pattern has a name: **ReAct**, for *Reason* and *Act*. The model reasons about what it
-needs (the `thought`), acts by requesting a tool, observes the result, and repeats. Most
-agents you will meet, including coding assistants and the OpenClaw agent in the next course,
-are this loop with more tools and more engineering around it.
+This pattern has a name: **ReAct**, short for *Reason* and *Act*. The model reasons about what
+it needs (the `thought`), acts by asking for a tool, looks at the result, and repeats. Almost
+every agent you will meet, from coding assistants to the OpenClaw agent in the next course,
+is this loop with more tools and more engineering around it.
 
-| Piece | In your code |
+| Piece of an agent | In this course |
 |---|---|
-| The model | `call_model` |
-| Tools | The `TOOLS` dictionary |
-| Memory | The `messages` list |
-| The loop | The `for` in `run_agent` |
+| The brain | The model, through `call_model` |
+| The hands | The `TOOLS` menu |
+| The memory | The `messages` list |
+| The loop | `run_agent` |
 
 An agent is those four things. There is no fifth.
 
 ```check
-task: "`run_agent` loops over tool calls and returns a final answer."
+task: "Your agent used tools, step by step, and returned a final answer."
 python: |
-  import inspect
-  assert callable(globals().get("run_agent")), "Run the cell that defines run_agent."
-  assert "max_steps" in inspect.signature(run_agent).parameters
-  assert "thought" in globals().get("SYSTEM_PROMPT", ""), "SYSTEM_PROMPT should ask for a thought."
+  assert callable(globals().get("run_agent")), "Run the cell in section 3."
+  assert "thought" in globals().get("SYSTEM_PROMPT", ""), "Run the cell in section 2."
   assert isinstance(globals().get("answer"), str) and answer.strip(), "Run the cells in section 4."
   assert not answer.startswith("Stopped:"), "The agent hit its step limit. Run the cell again."
 hint: "Run every cell from the top. If a search step fails, add a Tavily key in the Web Search lesson; keys are shared across lessons."
@@ -222,14 +164,15 @@ success: "You have a working agent: a model, tools, memory, and a loop."
 
 ## It is fragile
 
-Your agent works when everything goes well. Look at this line again:
+Your agent works when everything goes well. But look at these two lines in the loop again:
 
 ```text
-result = TOOLS[request["tool"]](**request.get("args", {}))
+tool = TOOLS[request["tool"]]
+result = tool(request["input"])
 ```
 
-It trusts the model to name a real tool and to pass the right arguments, and it trusts the
-tool not to fail. None of those is guaranteed.
+They trust the model to name a tool that really exists, and they trust the tool not to fail.
+Neither is guaranteed.
 
 ## Next
 

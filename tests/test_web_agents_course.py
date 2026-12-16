@@ -39,8 +39,6 @@ EXPECTED_ORDER = [
 
 # Cells that are meant to end in an error, by lesson: the lesson shows the crash on purpose.
 EXPECTED_ERRORS = {
-    # Start Here has a cell with a deliberate syntax error for the learner to fix.
-    "start-here": ["SyntaxError"],
     "guardrails": ["KeyError", "ValueError"],
 }
 
@@ -103,6 +101,7 @@ def _fake_post(url, headers=None, json=None, timeout=None):
         return _Reply({"results": [result]})
 
     assert headers["Authorization"].startswith("Bearer nvapi-"), "the key was not sent"
+    assert url == "https://integrate.api.nvidia.com/v1/chat/completions", url
     assert json.get("stream") is False, "the request must send stream: False"
     messages = json["messages"]
     system = messages[0]["content"] if messages[0]["role"] == "system" else ""
@@ -114,13 +113,13 @@ def _fake_post(url, headers=None, json=None, timeout=None):
     if '"tool"' in system and not last.startswith("Tool result:"):
         arithmetic = any(word in low for word in ("*", "multiplied", "divided", "times"))
         if "calculate" in system and arithmetic and "year" not in low and "everest" not in low:
-            request = {"tool": "calculate", "args": {"expression": "1234 * 5678"}}
+            request = {"tool": "calculate", "input": "1234 * 5678"}
         elif "web_search" in system and any(word in low for word in ("newest", "everest")):
-            request = {"tool": "web_search", "args": {"query": last}}
+            request = {"tool": "web_search", "input": last}
         elif "run_shell" in system:
-            request = {"tool": "run_shell", "args": {"command": "whoami"}}
+            request = {"tool": "run_shell", "input": "whoami"}
         else:
-            request = {"tool": "get_time", "args": {}}
+            request = {"tool": "get_time", "input": ""}
         return _chat(_json.dumps({"thought": "stub", **request}))
     return _chat("Stub answer about: " + last[:40])
 
@@ -395,29 +394,14 @@ _NO_COMMAND_RUN = "The model answered without running a command. Run the cell in
 _REWRITE_THE_LOOP = (
     "run_agent crashed on a bad tool request. Run the cell in section 2 that rewrites the loop."
 )
-# Two answers a beginner can write: no `return` on the long branch, and messages as text.
-_CLIP_WITHOUT_RETURN = (
-    "def clip(text, limit=2000):\n"
-    "    if len(text) <= limit:\n"
-    "        return text\n"
-    '    text[:limit] + "\\n[truncated]"\n'
-)
-_MESSAGES_AS_TEXT = 'messages = ["Answer with exactly one word.", "What is the capital of Egypt?"]'
-_TWO_ROLES = "`messages` should hold a system message, then a user message. It has these roles: "
 OFF_PATH_CHECK_MESSAGES = [
-    # When the Loop Goes Wrong: 0 is Setup, 4 rewrites the loop, 8 is the exercise.
-    (_GUARDRAILS, [1, 2, 3, 4, 5, 6, 7, 8], "Run every cell from the top first."),
-    (_GUARDRAILS, [0, 1, 2, 3, 5, 6, 7, 8], _REWRITE_THE_LOOP),
-    (_GUARDRAILS, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0], _REWRITE_THE_LOOP),  # Setup run again
-    (
-        _GUARDRAILS,
-        [0, 1, 2, 3, 4, 5, 6, 7, _CLIP_WITHOUT_RETURN],
-        "clip should keep `limit` characters and add [truncated].",
-    ),
-    # The kernel was restarted and the first cell was not run again.
-    (_BARE_LLM, [3, 4, 5, 6], _FROM_THE_TOP),
-    (COURSE_DIR / "02_memory.md", [3, 4, 5, 6, 7, 8], _FROM_THE_TOP),
-    (_BARE_LLM, [0, 1, 2, 3, 4, 5, _MESSAGES_AS_TEXT], _TWO_ROLES + "[None, None]"),
+    # When the Loop Goes Wrong: 0 is Setup, 4 rewrites the loop.
+    (_GUARDRAILS, [1, 2, 3, 4, 5, 6, 7], "Run every cell from the top first."),
+    (_GUARDRAILS, [0, 1, 2, 3, 5, 6, 7], _REWRITE_THE_LOOP),
+    (_GUARDRAILS, [0, 1, 2, 3, 4, 5, 6, 7, 0], _REWRITE_THE_LOOP),  # Setup run again
+    # The kernel was restarted and the cell that brings in call_model was not run again.
+    (_BARE_LLM, [2, 3], "Run the cell in section 2."),
+    (COURSE_DIR / "02_memory.md", [4, 5, 6, 7, 8], _FROM_THE_TOP),
     # Why a Sandbox: 0 is Setup, 1 asks the agent a question it needs the shell for.
     (_SANDBOX, [], "Run the Setup cell."),  # nothing run: a sentence, not a NameError
     (_SANDBOX, [0], "Run the cell in section 1."),
@@ -430,14 +414,14 @@ def test_a_check_off_the_usual_path_answers_with_its_sentence(path, steps, messa
     assert _check_after(path, steps, tmp_path) == f"AssertionError: {message}"
 
 
-@pytest.mark.parametrize("args", ["null", '"1234 * 5678"', '["expression"]', "7"])
-def test_first_tool_check_wants_args_as_an_object(args, tmp_path):
-    """A request whose args is not a JSON object fails with the written sentence."""
+@pytest.mark.parametrize("value", ["null", '""', '["1234 * 5678"]', "7"])
+def test_first_tool_check_wants_the_input_as_text(value, tmp_path):
+    """A request whose input is missing or not text fails with the written sentence."""
     path = COURSE_DIR / "03_first_tool.md"
     every_cell = range(sum(kind == "python" for kind, _ in _blocks(path)))
-    reply = '{"tool": "calculate", "args": ' + args + "}"
+    reply = '{"tool": "calculate", "input": ' + value + "}"
     last = _check_after(path, [*every_cell, f"reply = {reply!r}"], tmp_path)
-    assert last.startswith("AssertionError: The request should pass an `expression`"), last
+    assert last.startswith("AssertionError: The request should give the sum"), last
 
 
 def test_lessons_never_contain_a_real_looking_key():

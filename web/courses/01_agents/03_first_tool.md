@@ -1,13 +1,13 @@
 ---
 title: "A First Tool"
 subtitle: "The model asks, your code acts"
-minutes: 20
+minutes: 15
 kernel: python
 ---
 
-A model can only produce text. It cannot look at a clock, open a file, or do anything else in
-the world. In this lesson you give it a way to ask your program to do those things. That one
-idea, a **tool**, is what turns a chatbot into the start of an agent.
+A model can only write text. It cannot look at a clock, search the web, or send an email.
+In this lesson you give it a way to ask your software to do those things for it. That one
+idea, a **tool**, is what turns a chatbot into the beginning of an agent.
 
 ```agent-map
 step: tools
@@ -16,41 +16,14 @@ step: tools
 ## What you will do
 
 - Ask the model something it cannot possibly know
-- Teach it a simple way to request help
-- Run that request in your own code and hand the result back
+- Agree on a simple way for the model to ask for help
+- Do what the model asked, and give it the result
 
 ## Setup
 
-`call_model` from before, unchanged:
-
 ```python
-import json
-import os
-import re
-from datetime import datetime
-
-import httpx
-
-API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
-
-def call_model(messages):
-    """Send messages to the model and return its reply as text."""
-    response = httpx.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4096,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
+# Bring in the shortcut that talks to the model
+from workshop import call_model
 ```
 
 ## 1. Ask something it cannot know
@@ -59,212 +32,164 @@ def call_model(messages):
 print(call_model([{"role": "user", "content": "What is the exact time right now?"}]))
 ```
 
-It either says it cannot know or it guesses. Neither means the model is broken, because
-the time is not in its training data and not in your message. No amount of memory fixes this.
-The model needs information from outside itself.
+It either says it cannot know, or it guesses. The model is not broken: it was trained months
+ago, and it has no clock. Memory does not help either. It needs information from outside.
 
-Your program, on the other hand, can find out the time with one line:
+Your software, on the other hand, can read the clock easily. Here is a small tool that does
+just that:
 
 ```python
-def get_time():
-    """The current local date and time."""
-    return datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
+# "datetime" is Python's built-in clock and calendar
+from datetime import datetime
 
 
+def get_time(text=""):
+    # Read the clock, and write the date and time in a friendly format
+    return datetime.now().strftime("%A %d %B %Y, %H:%M")
+
+
+# Try the tool
 get_time()
 ```
 
-The job is to connect the two: let the model say "I need the time", and have your code call
-`get_time` for it.
+Now connect the two: let the model say "I need the time", and have your code run `get_time`
+for it.
 
 ## 2. Agree on how the model asks
 
-The model can only write text, so a request for help has to be text too. You pick a format
-that is easy for code to recognize, and describe it in the system prompt. JSON is the usual
-choice.
+The model can only write text, so its request for help has to be text too. In the system
+prompt you tell the model which tools exist, and exactly how to ask for one:
 
 ```python
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 
-To use a tool, reply with ONLY a JSON object and nothing else:
-{"tool": "<tool name>", "args": {<arguments>}}
+To use a tool, reply with ONLY this, and nothing else:
+{"tool": "<tool name>", "input": "<text for the tool>"}
 
 Tools:
-- get_time: the current local date and time. args: {}
+- get_time: today's date and the time right now. input: ""
 
 After you receive a tool result, answer the user in plain text."""
 ```
 
-That prompt is the whole "tool calling" mechanism. There is nothing more to it than an
-agreement about what the model should write when it wants something.
+The `{ }` line is the format of a request, written in **JSON**: a common way of writing
+labelled information. That prompt is the whole secret of "tool calling": an agreement, in
+plain English, about what the model should write when it wants something.
 
 Ask again, with the prompt in place:
 
 ```python
 messages = [
-    {"role": "system", "content": SYSTEM_PROMPT},
-    {"role": "user", "content": "What is the exact time right now?"},
+    {"role": "system", "content": SYSTEM_PROMPT},                      # the rules, and the tools
+    {"role": "user", "content": "What is the exact time right now?"},  # the question
 ]
+
 reply = call_model(messages)
 print(reply)
 ```
 
-Instead of guessing, the model wrote a request. Nothing has run yet. The model did not call
-`get_time`; it cannot. It produced text that says it would like you to.
+Instead of guessing, the model wrote a request. Notice that nothing has happened yet. The
+model did not run `get_time`, because it cannot. It only wrote text saying it would like to.
 
-## 3. Read the request
+## 3. Do what it asked
 
-Your code needs to tell a tool request apart from a normal answer. This function looks for a
-JSON object in the reply and returns it if it names a tool.
-
-```python
-def parse_tool_request(reply):
-    """Return the tool request in a reply as a dict, or None if it is a plain answer."""
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
-        return None
-    try:
-        request = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
-    return request if isinstance(request, dict) and "tool" in request else None
-
-
-request = parse_tool_request(reply)
-request
-```
-
-## 4. Run it and hand the result back
-
-Keep the tools in a dictionary so a name from the model can be looked up. Then run the one it
-asked for, add the result to the conversation, and call the model again.
+Now your code takes over. Four simple steps:
 
 ```python
+# A "menu" of tools: the name the model uses, and the tool it stands for
 TOOLS = {"get_time": get_time}
 
-result = TOOLS[request["tool"]](**request.get("args", {}))
-print("tool result:", result)
+# 1. Read the model's request (a ready-made helper finds it in the reply)
+from workshop import read_tool_request
+request = read_tool_request(reply)
+print("The model asked for:", request)
 
+# 2. Look up the tool on the menu, and run it
+tool = TOOLS[request["tool"]]
+result = tool()
+print("The tool returned:  ", result)
+
+# 3. Add the model's request, and the result, to the conversation
 messages.append({"role": "assistant", "content": reply})
-messages.append({"role": "user", "content": f"Tool result: {result}"})
+messages.append({"role": "user", "content": "Tool result: " + result})
 
+# 4. Ask the model again, now that the answer is in front of it
+print()
 print(call_model(messages))
 ```
 
-Now the answer is correct, because the real time is sitting in the conversation for the model
-to read. Look at the four messages that made it happen:
+Now the answer is right, because the real time is in the conversation for the model to read.
+
+This is the pattern behind every AI agent: **the model decides what to do; your software
+does it.** The model never touches the clock, the internet, or your files. It only ever
+writes text, and your software decides what that text is allowed to make happen.
+
+> Most AI services have this built in, and call it "function calling" or "tool use". It is
+> the same idea in a stricter format. Building it by hand shows there is no magic underneath.
+
+## 4. A second tool
+
+Models are surprisingly bad at arithmetic, so a calculator is a useful tool. A ready-made one
+is in the workshop file. Add it to the menu, describe it in the system prompt, and ask a sum:
 
 ```python
-messages
-```
+# Bring in the ready-made calculator
+from workshop import calculate
 
-1. `system`: the rules, including how to ask for a tool
-2. `user`: the question
-3. `assistant`: the model's request
-4. `user`: the result your code produced
-
-This is the pattern behind every agent. **The model decides what to do. Your code does it.**
-The model never touches the clock, the network, or your files. It only ever writes text, and
-your program chooses what that text is allowed to cause.
-
-> Many model APIs have a built-in `tools` parameter that formats these requests for you. It
-> is the same idea with a stricter format. Building it by hand first shows there is no magic
-> underneath.
-
-## Your turn
-
-Add a second tool. `calculate` is written for you; register it and describe it to the model.
-Edit the two `FIXME` lines, then run the cell.
-
-```python
-def calculate(expression):
-    """Evaluate arithmetic such as '17 * (4 + 9)'."""
-    if not re.fullmatch(r"[0-9+\-*/(). ]+", expression):
-        raise ValueError("only numbers and + - * / ( ) are allowed")
-    return str(eval(expression, {"__builtins__": {}}))
-
-
-TOOLS = {"get_time": get_time}  # FIXME: add "calculate"
-
-SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
-
-To use a tool, reply with ONLY a JSON object and nothing else:
-{"tool": "<tool name>", "args": {<arguments>}}
-
-Tools:
-- get_time: the current local date and time. args: {}
-FIXME: describe calculate here, with its args
-
-After you receive a tool result, answer the user in plain text."""
-
-messages = [
-    {"role": "system", "content": SYSTEM_PROMPT},
-    {"role": "user", "content": "What is 1234 * 5678?"},
-]
-reply = call_model(messages)
-print(reply)
-```
-
-```check
-task: "`calculate` is registered as a tool, described in the system prompt, and the model asked for it."
-python: |
-  for _name in ("TOOLS", "SYSTEM_PROMPT", "parse_tool_request", "reply"):
-      assert _name in globals(), "Run every cell from the top, in order."
-  assert set(TOOLS) >= {"get_time", "calculate"}, f"TOOLS should hold both tools, got {sorted(TOOLS)}"
-  assert "FIXME" not in SYSTEM_PROMPT, "Replace the FIXME line in SYSTEM_PROMPT."
-  assert "calculate" in SYSTEM_PROMPT and "expression" in SYSTEM_PROMPT, "Describe calculate and its `expression` argument in SYSTEM_PROMPT."
-  assert TOOLS["calculate"]("2 * (3 + 4)") == "14"
-  assert parse_tool_request('{"tool": "calculate", "args": {"expression": "1+1"}}')["tool"] == "calculate"
-  assert parse_tool_request("The answer is 4.") is None
-  _asked = parse_tool_request(reply)
-  assert _asked and _asked["tool"] == "calculate", (
-      f"The model did not ask for calculate. It said: {reply!r}"
-  )
-  assert isinstance(_asked.get("args"), dict) and "expression" in _asked["args"], (
-      "The request should pass an `expression` argument. Name it that way in your "
-      f"description. The model sent: {_asked.get('args')!r}"
-  )
-hint: "Add `\"calculate\": calculate` to TOOLS, and a line such as `- calculate: evaluate arithmetic; write powers with **. args: {\"expression\": \"2 * (3 + 4)\"}` to the prompt."
-success: "The model now chooses between two tools, and your code is ready to run either."
-```
-
-```solution
-def calculate(expression):
-    """Evaluate arithmetic such as '17 * (4 + 9)'."""
-    if not re.fullmatch(r"[0-9+\-*/(). ]+", expression):
-        raise ValueError("only numbers and + - * / ( ) are allowed")
-    return str(eval(expression, {"__builtins__": {}}))
-
-
+# Add it to the menu of tools
 TOOLS = {"get_time": get_time, "calculate": calculate}
 
+# Describe both tools to the model
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 
-To use a tool, reply with ONLY a JSON object and nothing else:
-{"tool": "<tool name>", "args": {<arguments>}}
+To use a tool, reply with ONLY this, and nothing else:
+{"tool": "<tool name>", "input": "<text for the tool>"}
 
 Tools:
-- get_time: the current local date and time. args: {}
-- calculate: evaluate arithmetic; write powers with **. args: {"expression": "2 * (3 + 4)"}
+- get_time: today's date and the time right now. input: ""
+- calculate: work out a sum; write powers with **. input: "2 * (3 + 4)"
 
 After you receive a tool result, answer the user in plain text."""
 
+# Ask a sum, and see which tool the model picks
 messages = [
     {"role": "system", "content": SYSTEM_PROMPT},
     {"role": "user", "content": "What is 1234 * 5678?"},
 ]
 reply = call_model(messages)
-print(reply)
+request = read_tool_request(reply)
+print("The model asked for:", request)
 ```
 
-Notice that `calculate` refuses anything except digits and arithmetic symbols before it
-evaluates. The expression comes from the model, and a tool should never trust its input. You
-will see why that matters in the final lesson.
+The model picked the right tool on its own, because the system prompt told it what each one
+does. Adding a tool is that simple: write it, put it on the menu, describe it.
+
+The calculator checks every character before it does anything, and refuses anything that is
+not a number or a + - * / ( ) sign. The sum comes from the model, and a tool should never
+blindly trust what it is given. The last lesson shows why that matters.
+
+```check
+task: "The model asked for the right tool, and your code ran it."
+python: |
+  for _name in ("TOOLS", "SYSTEM_PROMPT", "reply"):
+      assert _name in globals(), "Run every cell from the top, in order."
+  assert set(TOOLS) >= {"get_time", "calculate"}, "Run the cell in section 4."
+  from workshop import read_tool_request as _read
+  _asked = _read(reply)
+  assert _asked and _asked.get("tool") == "calculate", (
+      f"The model did not ask for calculate. Run the cell in section 4 again. It said: {reply!r}"
+  )
+  assert isinstance(_asked.get("input"), str) and _asked["input"].strip(), (
+      "The request should give the sum to work out as its input. Run the cell in section 4 again. "
+      f"The model sent: {_asked.get('input')!r}"
+  )
+hint: "Run every cell from the top, in order. If the model did not ask for calculate, run the last cell again."
+success: "The model can now choose between two tools, and your code runs the one it picks."
+```
 
 ## What you have
 
-A model that can ask for help, and code that provides it. Two tools so far, both answering
-from inside your program.
+A model that can ask for help, and software that gives it. Two tools so far.
 
 ## Next
 

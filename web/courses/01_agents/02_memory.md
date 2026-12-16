@@ -1,12 +1,12 @@
 ---
 title: "Memory"
 subtitle: "The model forgets everything, so you remember for it"
-minutes: 15
+minutes: 10
 kernel: python
 ---
 
-Chat assistants seem to remember what you said a moment ago. The model does not. In this
-lesson you watch it forget, and then build the memory yourself.
+Chat assistants seem to remember what you said a moment ago. The model itself does not. In
+this lesson you watch it forget, and then see how memory really works.
 
 ```agent-map
 step: memory
@@ -14,40 +14,17 @@ step: memory
 
 ## What you will do
 
-- See that every call to the model starts from nothing
-- Keep a conversation history and send it with each request
-- See what that history costs as it grows
+- See that the model forgets everything between questions
+- Give it a memory by sending the conversation again each time
+- See what that memory costs as the conversation grows
 
 ## Setup
 
-Each lesson has its own Python session, so start by bringing back what you built. This is
-`call_model` from the last lesson, unchanged.
+Each lesson starts fresh, so first bring back the `call_model` shortcut:
 
 ```python
-import os
-
-import httpx
-
-API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
-
-def call_model(messages):
-    """Send messages to the model and return its reply as text."""
-    response = httpx.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4096,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
+# Bring in the shortcut that sends a conversation to the model
+from workshop import call_model
 ```
 
 ## 1. Watch it forget
@@ -55,136 +32,145 @@ def call_model(messages):
 Tell the model your name:
 
 ```python
+# A brand-new conversation with a single message: introduce yourself
 print(call_model([{"role": "user", "content": "Hi! My name is Ada."}]))
 ```
 
-Now ask what it is:
+Now ask it:
 
 ```python
+# Another brand-new conversation, with a single message: ask for your name
 print(call_model([{"role": "user", "content": "What is my name?"}]))
 ```
 
-It does not know. Nothing is broken. The model is **stateless**: each request is handled on
-its own, and nothing from the first call exists in the second. The only thing the model can
-see is the list of messages in the request it is answering right now.
+It does not know. Nothing is broken. The model is **stateless**: every question is handled
+on its own, as if it had never spoken to you before. It only sees what you send it right now.
 
 ## 2. Remember for it
 
-If the model only sees the messages you send, then memory is simple: send the earlier
-messages again. Keep a list, add every message to it, and send the whole list each time.
+If the model only sees what you send, memory is simple: send the earlier conversation
+along with the new question. There is a third role here: `assistant`, which marks what the
+model said before.
 
 ```python
+conversation = [
+    # What you said first
+    {"role": "user", "content": "Hi! My name is Ada."},
+    # What the model answered
+    {"role": "assistant", "content": "Nice to meet you, Ada!"},
+    # Your new question
+    {"role": "user", "content": "What is my name?"},
+]
+
+# Send the whole conversation, not just the last question
+print(call_model(conversation))
+```
+
+This time it knows, because the whole conversation was in front of it.
+
+That is the entire trick. There is no memory inside the model. There is a list of messages
+that your software sends again with every question. When ChatGPT "remembers" your
+conversation, this is what is going on.
+
+## 3. Let it grow by itself
+
+Here is a small helper, `chat`, that does the bookkeeping for you. Each time you call it,
+it adds your message to a list, sends the whole list, and adds the answer to the list too.
+
+```python
+# The conversation so far: an empty list to start with
 history = []
 
 
 def chat(text):
-    """Send one user message, with everything said so far, and remember the reply."""
+    # 1. Add your message to the conversation
     history.append({"role": "user", "content": text})
+
+    # 2. Send the WHOLE conversation to the model
     reply = call_model(history)
+
+    # 3. Add the model's answer to the conversation, so it is there next time
     history.append({"role": "assistant", "content": reply})
+
     return reply
 ```
 
-There is a third role here. `assistant` marks what the model itself said, so that it can read
-its own earlier replies.
-
-Try the same conversation again:
+Have a short conversation:
 
 ```python
 print(chat("Hi! My name is Ada."))
-```
-
-```python
+print()
 print(chat("What is my name?"))
 ```
 
-This time it knows. Look at the list. Everything in it except the last reply was sent to
-make that happen:
+And look at the list that made it work:
 
 ```python
+# Show every message in the conversation so far
 history
 ```
 
-That list is the entire memory. There is no memory inside the model; there is a list in your
-program that you resend. When a chat product "remembers" a conversation, this is what it is
-doing.
+## 4. What memory costs
 
-## 3. What memory costs
-
-Every turn resends everything before it, so each request is longer than the last.
+Every new question sends the whole conversation again, so each request is bigger than the
+last one:
 
 ```python
-def history_size():
-    characters = sum(len(message["content"]) for message in history)
-    return f"{len(history)} messages, about {characters // 4} tokens sent on the next turn"
-
-
+# Two more questions, so the conversation grows
 chat("Tell me one fact about the moon.")
 chat("And one about Mars.")
-history_size()
+
+# Count the characters in the whole conversation
+characters = 0
+for message in history:
+    characters += len(message["content"])
+
+# Report the size (a token is roughly 4 characters)
+print(len(history), "messages in the conversation")
+print("about", characters // 4, "tokens are sent with the next question")
 ```
 
-Two things follow from this:
+This matters for any AI project:
 
-- **Cost and speed.** You pay for those tokens again on every turn, and longer requests are
-  slower.
-- **A hard limit.** A model can only read so much at once, called its context window. A long
-  enough conversation will not fit.
+- **Cost and speed.** You pay for the whole conversation again with every question, and
+  bigger requests are slower.
+- **A hard limit.** A model can only read so much at once. This is its **context window**.
+  A long enough conversation will not fit.
 
-The simplest fix is to forget on purpose and send only the most recent messages.
-
-## Your turn
-
-Complete `recent` so it returns only the last `keep` messages of a list, then run the cell.
+The simplest fix is to forget on purpose, and only send the most recent messages:
 
 ```python
-def recent(messages, keep=2):
-    """Return only the last `keep` messages."""
-    return messages  # FIXME: return just the last `keep` messages
+# Keep only the last 2 messages of the conversation (the [-2:] means "the last 2")
+short_history = history[-2:]
 
-
-short_history = recent(history, keep=2)
+# How many messages are left?
 len(short_history)
 ```
 
+Dropping old messages is crude: the model really does forget them. Real products summarize
+older parts of the conversation, or store key facts somewhere they can be looked up. These
+are refinements of the same idea: **your software decides what the model gets to see.**
+
 ```check
-task: "`chat` remembers the conversation, and `recent` keeps only the last messages."
+task: "You gave the model a memory, and watched it grow."
 python: |
   assert callable(globals().get("call_model")), "Run every cell from the top, in order."
   assert len(globals().get("history", [])) >= 4, (
-      "Run the chat cells in order so the history has several messages."
+      "Run the cells in sections 3 and 4 in order, so the conversation has several messages."
   )
   roles = [message["role"] for message in history]
-  assert roles[0] == "user" and "assistant" in roles, f"Unexpected roles: {roles}"
-  assert callable(globals().get("recent")), "Run the Your turn cell so that it defines recent."
-  sample = [{"role": "user", "content": str(n)} for n in range(5)]
-  assert recent(sample, keep=2) == sample[-2:], "recent(messages, keep=2) should return the last 2 messages."
-  assert recent(sample, keep=4) == sample[-4:], "recent should respect the keep argument."
-  assert len(sample) == 5, "recent should not change the list it is given."
-hint: "A list slice does it: `messages[-keep:]` is the last `keep` items."
-success: "You built conversation memory, and a way to keep it from growing forever."
+  assert roles[0] == "user" and "assistant" in roles, "Run the cells in section 3 in order."
+  assert len(globals().get("short_history", [])) == 2, "Run the last cell in section 4."
+hint: "Run every cell from the top, in order."
+success: "You built conversation memory, and saw what it costs."
 ```
-
-```solution
-def recent(messages, keep=2):
-    """Return only the last `keep` messages."""
-    return messages[-keep:]
-
-
-short_history = recent(history, keep=2)
-len(short_history)
-```
-
-Dropping old messages is crude: the model really does forget them. Real systems summarize
-old turns or store facts somewhere searchable. Those are refinements of the same idea, which
-is that **you decide what the model gets to see**.
 
 ## What you have
 
-`call_model`, plus a list. The model can now hold a conversation.
+The model can now hold a conversation, because your software remembers for it.
 
-It still only knows what it learned in training and what you tell it. Next you will ask it
-something neither of those covers.
+It still only knows what it learned during training, plus what you tell it. Next you will
+ask it something neither of those covers.
 
 ## Next
 

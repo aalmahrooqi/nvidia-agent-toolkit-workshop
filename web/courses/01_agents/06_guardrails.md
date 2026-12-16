@@ -1,13 +1,13 @@
 ---
 title: "When the Loop Goes Wrong"
 subtitle: "An agent fails in ways a chatbot cannot"
-minutes: 20
+minutes: 15
 kernel: python
 ---
 
-A chatbot that makes a mistake gives you a wrong sentence. An agent that makes a mistake
-keeps going. In this lesson you break your agent on purpose, in the three ways agents usually
-break, and add the **guardrails** that let it survive each one.
+When a chatbot makes a mistake, you get a wrong sentence. When an agent makes a mistake, it
+keeps going, and acts on that mistake. In this lesson you break the agent on purpose, in the
+ways agents usually break, and add the **guardrails** that keep it standing.
 
 ```agent-map
 step: guardrails
@@ -16,283 +16,216 @@ step: guardrails
 ## What you will do
 
 - Crash the agent with a request for a tool that does not exist
-- Turn failures into information the model can react to
-- Watch the step limit stop an agent that would otherwise never finish
+- Turn errors into messages the model can read and react to
+- See the step limit stop an agent that would otherwise never finish
 
 ## Setup
 
-The agent from the last lesson, with one change: `run_agent` now takes the model function as
-an argument. That lets you swap in a stand-in model that misbehaves on cue, so you can study
-a failure without waiting for a real model to produce it.
+The agent from the last lesson, with one small change: you can now choose which model it
+talks to. That way you can plug in a **fake model** that makes a mistake on purpose, every
+time, instead of waiting for a real model to slip up.
 
 ```python
-import json
-import os
-import re
-from datetime import datetime
+# The shortcut to the model, the three tools, and the helper that reads tool requests
+from workshop import call_model, get_time, calculate, web_search, read_tool_request
 
-import httpx
-
-API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-
-
-def call_model(messages):
-    """Send messages to the model and return its reply as text."""
-    response = httpx.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 4096,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
-
-
-def get_time():
-    """The current local date and time."""
-    return datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
-
-
-def calculate(expression):
-    """Evaluate arithmetic such as '17 * (4 + 9)'."""
-    if not re.fullmatch(r"[0-9+\-*/(). ]+", expression):
-        raise ValueError("only numbers and + - * / ( ) are allowed")
-    return str(eval(expression, {"__builtins__": {}}))
-
-
-def web_search(query):
-    """Search the web and return the top results as text."""
-    key = os.environ.get("TAVILY_API_KEY")
-    response = httpx.post(
-        "https://api.tavily.com/search",
-        headers={"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"},
-        json={"query": query, "max_results": 3},
-        timeout=30,
-    )
-    response.raise_for_status()
-    results = response.json().get("results", [])
-    if not results:
-        return "No results found."
-    return "\n\n".join(
-        f"{item['title']}\n{item['url']}\n{item['content'][:400]}" for item in results
-    )
-
-
+# The menu of tools
 TOOLS = {"get_time": get_time, "calculate": calculate, "web_search": web_search}
 
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 
-To use a tool, reply with ONLY a JSON object and nothing else:
-{"thought": "<why you need this tool>", "tool": "<tool name>", "args": {<arguments>}}
+To use a tool, reply with ONLY this, and nothing else:
+{"thought": "<why you need this tool>", "tool": "<tool name>", "input": "<text for the tool>"}
 
 Tools:
-- get_time: the current local date and time. args: {}
-- calculate: evaluate arithmetic; write powers with **. args: {"expression": "2 * (3 + 4)"}
-- web_search: search the web for current information. args: {"query": "..."}
+- get_time: today's date and the time right now. input: ""
+- calculate: work out a sum; write powers with **. input: "2 * (3 + 4)"
+- web_search: search the web for current information. input: "what to search for"
 
 Use one tool at a time. After each tool result, decide whether you need another tool.
-When you have everything you need, reply with the final answer in plain text.
-When your answer uses a search result, include the URL it came from."""
+When you have everything you need, reply with the final answer in plain text."""
 
 
-def parse_tool_request(reply):
-    """Return the tool request in a reply as a dict, or None if it is a plain answer."""
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
-        return None
-    try:
-        request = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
-    return request if isinstance(request, dict) and "tool" in request else None
-
-
+# The loop from the last lesson. New: "model" lets us swap in a fake model
 def run_agent(question, max_steps=6, model=call_model):
-    """Answer a question, using tools as many times as the model asks for them."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
-    for step in range(1, max_steps + 1):
+    for step in range(max_steps):
+        # THINK
         reply = model(messages)
-        request = parse_tool_request(reply)
+        request = read_tool_request(reply)
 
+        # FINISHED?
         if request is None:
             return reply
 
-        result = TOOLS[request["tool"]](**request.get("args", {}))
-        print(f"step {step}: {request.get('thought', '')}")
-        print(f"   action: {request['tool']}({request.get('args', {})})")
-        print(f"   result: {str(result)[:200]}")
+        # ACT
+        tool = TOOLS[request["tool"]]
+        result = tool(request["input"])
+        print("Step", step + 1, "| Action:", request["tool"], "| Result:", result[:200])
 
+        # OBSERVE
         messages.append({"role": "assistant", "content": reply})
-        messages.append({"role": "user", "content": f"Tool result: {result}"})
+        messages.append({"role": "user", "content": "Tool result: " + result})
 
     return "Stopped: the step limit was reached before the agent finished."
 ```
 
-## 1. Failure one: a tool that does not exist
+## 1. Failure one: the agent crashes
 
-Models sometimes ask for a tool you never gave them, usually one with a plausible name. Here
-is a stand-in model that always does exactly that:
+Models sometimes ask for a tool you never gave them, usually one with a believable name. Here
+is a fake model that always does exactly that: whatever you ask, it requests a weather tool.
 
 ```python
+# A fake model: it ignores the conversation, and always asks for a tool that does not exist
 def confused_model(messages):
-    """A stand-in model that asks for a tool nobody defined."""
-    return '{"thought": "I will check the weather.", "tool": "get_weather", "args": {"city": "Paris"}}'
+    return '{"thought": "I will check the weather.", "tool": "get_weather", "input": "Paris"}'
 
 
 run_agent("What is the weather in Paris?", model=confused_model)
 ```
 
-The cell ends in a `KeyError`. One bad request from the model took down your whole program.
-The same thing happens when the model passes the wrong arguments or when a tool itself fails:
+The cell ends in an error (`KeyError` means "there is nothing by that name on the menu").
+One bad request from the model brought down the whole agent.
+
+The same happens when a tool itself fails, for example when the model gives the calculator
+words instead of numbers:
 
 ```python
+# A fake model: it asks the calculator for something it cannot work out
 def careless_model(messages):
-    """A stand-in model that calls a real tool with an argument it does not accept."""
-    return '{"thought": "Easy.", "tool": "calculate", "args": {"expression": "two plus two"}}'
+    return '{"thought": "Easy.", "tool": "calculate", "input": "two plus two"}'
 
 
 run_agent("What is two plus two?", model=careless_model)
 ```
 
-Another crash, this time a `ValueError` from inside the tool.
+Another crash, this time from inside the calculator (`ValueError` means "I cannot work with
+what you gave me").
 
-## 2. Turn failures into observations
+## 2. Turn errors into messages
 
-The model is not your program. It will send things you did not expect, and the loop has to
-cope. The useful trick is to treat an error as just another result: catch it, describe it in
-words, and hand that back to the model. A model that reads "unknown tool" can correct itself
-on the next step.
+You cannot control what the model writes, so the agent has to cope with anything. The trick:
+when something goes wrong, do not crash. Describe the problem in a sentence, and give that
+sentence to the model as the tool result. A model that reads "there is no tool called
+get_weather" can correct itself on the next step.
+
+`run_tool` does exactly that:
 
 ```python
 def run_tool(request):
-    """Run the requested tool. Problems come back as text, never as exceptions."""
-    name = request.get("tool")
-    args = request.get("args") or {}
-    if not isinstance(name, str) or name not in TOOLS:
-        return f"Error: unknown tool {name!r}. Available tools: {', '.join(TOOLS)}."
-    if not isinstance(args, dict):
-        return "Error: args must be a JSON object."
+
+    # Problem 1: the model asked for a tool that is not on the menu
+    name = request["tool"]
+    if name not in TOOLS:
+        return "Error: there is no tool called " + name + ". The tools are: " + ", ".join(TOOLS)
+
+    # Problem 2: the tool fails. "try" means: attempt this, and if it fails...
     try:
-        return str(TOOLS[name](**args))
+        tool = TOOLS[name]
+        return tool(request["input"])
+
+    # ...describe what went wrong, instead of crashing
     except Exception as error:
-        return f"Error: {type(error).__name__}: {error}"
+        return "Error: " + str(error)
 
 
-print(run_tool({"tool": "get_weather", "args": {"city": "Paris"}}))
-print(run_tool({"tool": "calculate", "args": {"expression": "two plus two"}}))
-print(run_tool({"tool": "calculate", "args": {"expression": "2 + 2"}}))
+# Try it on the two mistakes from section 1, and on a request that works
+print(run_tool({"tool": "get_weather", "input": "Paris"}))
+print(run_tool({"tool": "calculate", "input": "two plus two"}))
+print(run_tool({"tool": "calculate", "input": "2 + 2"}))
 ```
 
-Now rewrite the loop to use it:
+No crashes: each problem came back as a sentence. Now use `run_tool` in the loop. Only the
+line marked `CHANGED` is different:
 
 ```python
 def run_agent(question, max_steps=6, model=call_model):
-    """Answer a question, using tools as many times as the model asks for them."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
-    for step in range(1, max_steps + 1):
+    for step in range(max_steps):
+        # THINK
         reply = model(messages)
-        request = parse_tool_request(reply)
+        request = read_tool_request(reply)
 
+        # FINISHED?
         if request is None:
             return reply
 
+        # ACT, safely: problems come back as sentences   <-- CHANGED
         result = run_tool(request)
-        print(f"step {step}: {request.get('thought', '')}")
-        print(f"   action: {request.get('tool')}({request.get('args', {})})")
-        print(f"   result: {result[:200]}")
+        print("Step", step + 1, "| Action:", request["tool"], "| Result:", result[:200])
 
+        # OBSERVE
         messages.append({"role": "assistant", "content": reply})
-        messages.append({"role": "user", "content": f"Tool result: {result}"})
+        messages.append({"role": "user", "content": "Tool result: " + result})
 
     return "Stopped: the step limit was reached before the agent finished."
 ```
 
-To see why this matters, here is a stand-in model that makes the same mistake but reads what
-comes back:
+Here is why this matters. This fake model makes the same kind of mistake, but it reads what
+comes back, like a real model would:
 
 ```python
+# A fake model that makes a mistake, reads the error, and corrects itself
 def recovering_model(messages):
-    """A stand-in model that tries a missing tool, reads the error, and corrects itself."""
-    last = messages[-1]["content"]
-    if "unknown tool" in last:
-        return (
-            '{"thought": "No such tool. calculate can do this.", '
-            '"tool": "calculate", "args": {"expression": "6 * 7"}}'
-        )
-    if last.startswith("Tool result:"):
+    last_message = messages[-1]["content"]
+
+    # If the last message is an error about a missing tool, try a tool that exists
+    if "there is no tool" in last_message:
+        return '{"thought": "No such tool. calculate can do this.", "tool": "calculate", "input": "6 * 7"}'
+
+    # If the last message is a good result, give the final answer
+    if last_message.startswith("Tool result:"):
         return "6 times 7 is 42."
-    return '{"thought": "I will multiply.", "tool": "multiply", "args": {"a": 6, "b": 7}}'
+
+    # The first attempt: a tool that does not exist
+    return '{"thought": "I will multiply.", "tool": "multiply", "input": "6, 7"}'
 
 
 run_agent("What is 6 times 7?", model=recovering_model)
 ```
 
 The first step failed, the model read the error, picked a tool that exists, and finished.
-The agent recovered without you. Real models do this routinely, but only if the loop gives
-them the error to read.
+The agent recovered on its own. Real models do this all the time, but only if the agent
+gives them the error to read.
 
 ## 3. Failure two: it never stops
 
-Run the confused model again, now that errors no longer crash the loop:
+Run the confused model again, now that errors no longer crash the agent:
 
 ```python
 run_agent("What is the weather in Paris?", model=confused_model)
 ```
 
-It asks for the same missing tool on every step and would do so forever. What stops it is
-`max_steps`. That limit has been in your loop since you wrote it, and this is what it is for.
-
-An agent without a step limit can spend your money and your time without end. Every real
-agent has one, along with limits on time and cost.
+It asks for the same missing tool at every step, and would go on forever. What stops it is
+`max_steps`. That limit has been in the loop from the start, and this is what it is for. An
+agent with no limit can burn through time and money without end. Real agents also have
+limits on time and cost. You can make the limit stricter:
 
 ```python
+# The same confused model, allowed only 2 steps this time
 run_agent("What is the weather in Paris?", model=confused_model, max_steps=2)
 ```
 
 ## 4. Failure three: too much to read
 
-A tool can return far more text than the model can hold. A search result or a file can be
-thousands of lines, and every character is added to `messages` and resent on every later
-step. You met this in the Memory lesson: the conversation has a size limit.
-
-## Your turn
-
-Complete `clip` so that a long result is cut to `limit` characters, with a note saying it was
-cut. A result that is already short enough must come back unchanged. Then run the cell.
-
-```python
-def clip(text, limit=2000):
-    """Keep the first `limit` characters of text, adding a note when anything was removed."""
-    # FIXME: if text is longer than limit, return the first `limit` characters
-    # followed by "\n[truncated]"
-    return text
-
-
-len(clip("x" * 5000))
-```
+A tool can return far more text than the model can read: a long web page or document can run
+to thousands of lines. All of it is added to the conversation and sent again at every later
+step. You saw this in the Memory lesson: the model can only read so much at once. The usual
+guardrail is to cut long results down to a fixed size before handing them to the model.
 
 ```check
-task: "The agent survives bad tool requests, stops at its step limit, and `clip` shortens long results."
+task: "The agent survives bad tool requests, and stops at its step limit."
 python: |
   for _name in ("run_agent", "run_tool", "confused_model", "recovering_model"):
       assert callable(globals().get(_name)), "Run every cell from the top first."
-  assert callable(globals().get("clip")), "Run the Your turn cell so that it defines clip."
-  assert run_tool({"tool": "nope"}).startswith("Error: unknown tool"), "run_tool should describe an unknown tool."
-  assert run_tool({"tool": "calculate", "args": {"expression": "x"}}).startswith("Error: ValueError")
-  assert run_tool({"tool": "calculate", "args": {"expression": "2 + 2"}}) == "4"
+  assert run_tool({"tool": "nope", "input": ""}).startswith("Error: there is no tool"), "Run the cell in section 2 that defines run_tool."
+  assert run_tool({"tool": "calculate", "input": "2 + 2"}) == "4"
   import contextlib, io
   stopped = recovered = None
   with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(Exception):
@@ -303,42 +236,21 @@ python: |
   )
   assert stopped.startswith("Stopped:"), "run_agent should stop at max_steps."
   assert "42" in recovered, "run_agent should let the model recover from a tool error."
-  assert clip("short") == "short", "clip must not change short text."
-  clipped = clip("x" * 5000, limit=100)
-  assert (
-      isinstance(clipped, str)
-      and clipped.startswith("x" * 100)
-      and clipped.endswith("[truncated]")
-  ), "clip should keep `limit` characters and add [truncated]."
-  assert len(clipped) < 130
-hint: "Run every cell from the top first. Then, for `clip`: `text[:limit]` is the first `limit` characters. Return it plus `\"\\n[truncated]\"` only when `len(text) > limit`."
-success: "Your agent now handles bad requests, tool failures, and runaway loops, and you have a way to shorten oversized results."
+hint: "Run every cell from the top, in order. The two crashes in section 1 are expected."
+success: "Your agent now copes with bad requests, failing tools, and runaway loops."
 ```
-
-```solution
-def clip(text, limit=2000):
-    """Keep the first `limit` characters of text, adding a note when anything was removed."""
-    if len(text) <= limit:
-        return text
-    return text[:limit] + "\n[truncated]"
-
-
-len(clip("x" * 5000))
-```
-
-To use it, change one line in `run_tool` to `return clip(str(TOOLS[name](**args)))`.
 
 ## What you have
 
-| Problem | What handles it |
+| Problem | The guardrail |
 |---|---|
-| The model asks for a tool that does not exist | `run_tool` returns an error the model can read |
-| The model passes bad arguments, or the tool fails | The same: caught and described |
+| The model asks for a tool that does not exist | `run_tool` sends back an error the model can read |
+| A tool fails | The same: the error is caught and described |
 | The model never finishes | `max_steps` |
-| A result is too long | `clip` |
+| A result is too long | Cut it down before the model reads it |
 
-Every one of these is the agent doing its job badly. The next lesson is about a different
-kind of problem: an agent doing a job it was never given.
+Each of these is the agent doing its job badly. The next lesson is about a different kind of
+problem: an agent doing a job nobody gave it.
 
 ## Next
 

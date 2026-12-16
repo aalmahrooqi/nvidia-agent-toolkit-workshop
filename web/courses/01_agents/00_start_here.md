@@ -5,12 +5,12 @@ minutes: 5
 kernel: python
 ---
 
-In this course you build an AI agent from nothing, one small piece at a time. Every lesson
-starts with something the agent cannot do yet, and ends with the few lines of Python that fix
-it. By the last lesson you will have written a working agent yourself and will know exactly
-what is inside it, because you ran every line of it.
+In this course you build an AI agent yourself, one small piece at a time. Each lesson starts
+with something the agent cannot do yet, and fixes it with a few lines of code.
 
-There is no framework and nothing hidden. The whole agent ends up at about 70 lines.
+You do not need to be a programmer. Every piece of code is short, and the text around it says
+what it does in plain words. The goal is not to learn Python. It is to see for yourself what
+is really inside an AI agent, so you can explain it to a client with confidence.
 
 ```agent-map
 step: none
@@ -20,88 +20,102 @@ step: none
 
 | Lesson | The problem | What you add |
 |---|---|---|
-| A Bare LLM | Nothing yet | One request to a model |
-| Memory | It forgets what you just said | The conversation history |
-| A First Tool | It cannot know what time it is | A way to ask your code for help |
-| Web Search | It cannot know what happened today | A search tool |
-| The Agent Loop | One tool call is not enough | A loop: think, act, look, repeat |
-| When the Loop Goes Wrong | It crashes or never stops | Error handling, and a test of the step limit |
-| Why a Sandbox | It will do whatever it is told | Nothing in Python can fix this |
+| A Bare LLM | Nothing yet | A way to send a question to an AI model |
+| Memory | It forgets what you just said | The conversation so far |
+| A First Tool | It cannot know what time it is | A way for the model to ask your code for help |
+| Web Search | It does not know today's news | A web search tool |
+| The Agent Loop | One tool is not always enough | A loop: think, act, look at the result, repeat |
+| When the Loop Goes Wrong | It crashes, or never stops | Safety nets |
+| Why a Sandbox | It will do whatever it is told | Nothing in the code can fix this |
 
 ## How this page works
 
-Each box is a **cell**, like a cell in a Jupyter notebook.
+Each grey box is a **cell**: a small piece of code you can run.
 
-- Press **Run** (or Shift+Enter) to run it. The output appears underneath.
-- You can edit a cell before running it. **Reset** puts the original back.
-- Cells in a lesson share one Python session. A variable you create in one cell is still
-  there in the next, so run them in order, top to bottom.
-- **Restart kernel**, at the top of the page, clears every variable in this lesson.
+- Press **Run** (or Shift+Enter) to run it. The result appears underneath.
+- You can change the code before you run it. **Reset** puts the original back.
+- Run the cells in order, top to bottom. A later cell often uses something an earlier cell
+  created.
+- **Restart kernel**, at the top of the page, makes the page forget everything you ran, so
+  you can start the lesson again.
+
+You never have to write code in this course. Every cell is complete: you read it, run it, and
+look at what happens. Lines that start with `#` are **comments**: notes in plain English that
+explain the code. The computer ignores them.
 
 Try it. Run this cell:
 
 ```python
-greeting = "Cells share state"
-len(greeting)
+# Store a sentence under the name "greeting", so we can use it again later
+greeting = "Cells remember what you ran"
+
+# Show what is stored
+greeting
 ```
 
 Now run this one. It uses `greeting` from the cell above:
 
 ```python
+# Take the sentence stored in "greeting" and turn it into capital letters
 greeting.upper()
 ```
 
-If you ran them in order you see `'CELLS SHARE STATE'`. Each lesson has its own session, so
-variables do not carry over from one lesson to the next.
-
-You can also edit the cells and add your own code. For example, try fixing this syntax error:
-
-```python
-print("Hey, welcome to the course!)
-```
+You see `'CELLS REMEMBER WHAT YOU RAN'`. Each lesson starts fresh, so nothing carries over from
+one lesson to the next.
 
 ## Your NVIDIA API key
 
-The model you will talk to is hosted by NVIDIA. Your own code sends the requests, so it needs
-your API key. Generate an API key from [build.nvidia.com](https://build.nvidia.com). Paste it here:
+The AI model you will use runs on NVIDIA's servers. To use it you need an **API key**: a
+password that identifies you to the service. Get one free at
+[build.nvidia.com](https://build.nvidia.com). It starts with `nvapi-`. Paste it here and
+press **Save**:
 
 ```key
 name: NVIDIA_API_KEY
 label: NVIDIA API key
 placeholder: nvapi-...
-hint: Get one free at build.nvidia.com. The site keeps it in memory for this browser until the site restarts, never writes it to disk, and hands it to your Python cells as the `NVIDIA_API_KEY` environment variable.
+hint: Get one free at build.nvidia.com. The site keeps the key in memory only, for this browser, until the site restarts. It is never saved to disk. Your cells can use it, but they never need to show it.
 ```
 
-Confirm your cells can see it. This prints whether the key is set, never the key itself:
+Check that your cells can see the key. This answers `True` or `False`, and never shows the
+key itself:
 
 ```python
+# "os" lets your code read settings from this computer, such as the saved key
 import os
 
+# Is there a setting called NVIDIA_API_KEY? Answers True or False
 "NVIDIA_API_KEY" in os.environ
 ```
 
-You can view all the models that are available to you:
+Now ask the service which AI models your key can use:
 
 ```python
-import requests
+# "httpx" is a tool for sending requests to websites and online services
+import httpx
 
-response = requests.get(
+# Ask NVIDIA's service for its list of models, showing our key so it knows who we are
+response = httpx.get(
     "https://integrate.api.nvidia.com/v1/models",
-    headers={"Authorization": f"Bearer {os.environ['NVIDIA_API_KEY']}"},
-    timeout=30,
+    headers={"Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"]},
+    timeout=30,  # give up after 30 seconds
 )
-response.raise_for_status()
 
-[model["id"] for model in response.json()["data"]]
+# Print the name of each model in the list we got back
+for model in response.json()["data"]:
+    print(model["id"])
 ```
 
+You should see a list of model names. If you see an error instead, your network may not be
+able to reach the service: tell the presenter. You can still go on with the course.
+
 ```check
-task: "Your Python cells can see `NVIDIA_API_KEY`."
+task: "Your cells can see `NVIDIA_API_KEY`."
 python: |
   import os
   assert os.environ.get("NVIDIA_API_KEY", "").startswith("nvapi-"), "The key is not set yet. Paste it in the field above and press Save."
 hint: "Paste the key into the field above and press Save, then run the check again. If the site was restarted, the key has to be entered again."
-success: "The key is in place. You are ready to call a model."
+success: "The key is in place. You are ready to talk to a model."
 ```
 
 ## Next
